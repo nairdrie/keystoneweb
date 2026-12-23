@@ -77,29 +77,13 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     lead = l ?? null;
   }
 
-  // Assignee options: admins (via is_admin flag) + agents
-  const [agentsResult, adminsResult] = await Promise.all([
-    db.from('users').select('id, email, business_name, is_agent, is_admin').eq('is_agent', true),
-    db.from('users').select('id, email, business_name, is_agent, is_admin').eq('is_admin', true),
-  ]);
+  const { data: assignee_options } = await db
+    .from('users')
+    .select('id, email, business_name')
+    .eq('is_admin', true)
+    .order('email', { ascending: true });
 
-  const peopleById = new Map<string, { id: string; email: string; business_name: string | null; is_admin: boolean }>();
-  for (const row of [...(agentsResult.data ?? []), ...(adminsResult.data ?? [])]) {
-    if (!row?.id || !row.email) continue;
-    const email = String(row.email).toLowerCase();
-    const existing = peopleById.get(row.id);
-    peopleById.set(row.id, {
-      id: row.id,
-      email,
-      business_name: row.business_name ?? existing?.business_name ?? null,
-      is_admin: Boolean(row.is_admin || existing?.is_admin),
-    });
-  }
-  const assignee_options = [...peopleById.values()]
-    .sort((a, b) => (a.is_admin === b.is_admin ? a.email.localeCompare(b.email) : a.is_admin ? -1 : 1))
-    .map(({ id, email, business_name, is_admin }) => ({ id, email, business_name, is_admin }));
-
-  return NextResponse.json({ ...data, assignee, site, lead, assignee_options });
+  return NextResponse.json({ ...data, assignee, site, lead, assignee_options: assignee_options ?? [] });
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

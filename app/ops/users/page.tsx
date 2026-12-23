@@ -1,4 +1,7 @@
 import { createAdminClient } from '@/lib/db/supabase-admin';
+import { redirect } from 'next/navigation';
+import { APP_URL } from '@/lib/env/domain';
+import { requireOpsAccess } from '@/lib/ops/access';
 import UserActions from './UserActions';
 
 const PLAN_COLORS: Record<string, string> = {
@@ -26,6 +29,8 @@ export default async function OpsUsersPage({
 }: {
   searchParams: Promise<{ search?: string; plan?: string; page?: string }>;
 }) {
+  if (!(await requireOpsAccess())) redirect(APP_URL);
+
   const { search = '', plan = '', page: pageStr = '1' } = await searchParams;
   const page = Math.max(parseInt(pageStr, 10) || 1, 1);
   const limit = 50;

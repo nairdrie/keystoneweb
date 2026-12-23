@@ -1,4 +1,7 @@
 import { createAdminClient } from '@/lib/db/supabase-admin';
+import { redirect } from 'next/navigation';
+import { APP_URL } from '@/lib/env/domain';
+import { requireOpsAccess } from '@/lib/ops/access';
 import Link from 'next/link';
 import { STATUS_COLORS, STATUS_LABELS, CHANNEL_LABELS } from '@/lib/marketing/types';
 import PendingLaunchActions from './PendingLaunchActions';
@@ -12,6 +15,8 @@ function formatNumber(n: number): string {
 }
 
 export default async function OpsMarketingPage() {
+  if (!(await requireOpsAccess())) redirect(APP_URL);
+
   const db = createAdminClient();
 
   // Fetch stats in parallel

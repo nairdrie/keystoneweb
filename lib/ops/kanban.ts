@@ -94,7 +94,6 @@ export interface OpsAssigneeOption {
   id: string;
   email: string;
   name: string | null;
-  kind: 'admin' | 'agent' | 'admin_agent';
 }
 
 export const OPS_TICKET_LOG_FIELDS = [

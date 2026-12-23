@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { UserCircle, Ban, Unlock, CreditCard, ChevronDown, Mail, Puzzle, Wrench } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
+import MailComposerDialog from '@/app/ops/email/MailComposerDialog';
 
 interface UserActionsProps {
   userId: string;
@@ -22,24 +23,15 @@ interface UserSiteRow {
   custom_domain: string | null;
 }
 
-const SENDER_OPTIONS = [
-  { email: 'nick@keystoneweb.ca', name: 'Nick' },
-  { email: 'support@keystoneweb.ca', name: 'Keystone Support' },
-];
-
 export default function UserActions({ userId, userEmail, isBanned, currentPlan, phone }: UserActionsProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [showPlanMenu, setShowShowPlanMenu] = useState(false);
   const [showContact, setShowContact] = useState(false);
+  const [showEmail, setShowEmail] = useState(false);
   const [menuCoords, setMenuCoords] = useState({ top: 0, left: 0 });
   const triggerRef = useRef<HTMLDivElement>(null);
 
-  // Contact form state
-  const [contactSubject, setContactSubject] = useState('');
-  const [contactBody, setContactBody] = useState('');
-  const [contactSenderIndex, setContactSenderIndex] = useState(0);
-  const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
   // Manage-site picker state
@@ -159,38 +151,6 @@ export default function UserActions({ userId, userEmail, isBanned, currentPlan, 
     await navigator.clipboard.writeText(text);
     setCopied(label);
     setTimeout(() => setCopied(null), 1500);
-  }
-
-  async function sendContactEmail() {
-    if (!contactSubject.trim() || !contactBody.trim()) return;
-    setSending(true);
-    const sender = SENDER_OPTIONS[contactSenderIndex];
-    try {
-      const res = await fetch('/api/ops/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: userEmail,
-          fromEmail: sender.email,
-          fromName: sender.name,
-          subject: contactSubject,
-          bodyText: contactBody,
-        }),
-      });
-      if (res.ok) {
-        alert('Email sent!');
-        setContactSubject('');
-        setContactBody('');
-        setShowContact(false);
-      } else {
-        const err = await res.json();
-        alert(`Failed: ${err.error || 'Unknown error'}`);
-      }
-    } catch {
-      alert('An error occurred.');
-    } finally {
-      setSending(false);
-    }
   }
 
   return (
@@ -383,67 +343,24 @@ export default function UserActions({ userId, userEmail, isBanned, currentPlan, 
                 )}
               </div>
 
-              {/* Divider */}
-              <div className="border-t border-gray-800" />
-
-              {/* Send email form */}
-              <div className="space-y-3">
-                <p className="text-xs text-gray-500 uppercase tracking-wider font-semibold">Send Email</p>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-500 shrink-0">From:</span>
-                  <select
-                    value={contactSenderIndex}
-                    onChange={(e) => setContactSenderIndex(Number(e.target.value))}
-                    disabled={sending}
-                    className="flex-1 rounded-md border border-gray-700 bg-gray-800 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-gray-500"
-                  >
-                    {SENDER_OPTIONS.map((opt, i) => (
-                      <option key={i} value={i}>
-                        {opt.name} &lt;{opt.email}&gt;
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <input
-                  type="text"
-                  value={contactSubject}
-                  onChange={(e) => setContactSubject(e.target.value)}
-                  placeholder="Subject"
-                  disabled={sending}
-                  className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-500"
-                />
-
-                <textarea
-                  value={contactBody}
-                  onChange={(e) => setContactBody(e.target.value)}
-                  rows={4}
-                  placeholder="Message..."
-                  disabled={sending}
-                  className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-500 resize-y"
-                />
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => setShowContact(false)}
-                    className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-400 hover:text-white transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={sendContactEmail}
-                    disabled={sending || !contactSubject.trim() || !contactBody.trim()}
-                    className="rounded-md bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 transition-colors disabled:opacity-50"
-                  >
-                    {sending ? 'Sending...' : 'Send'}
-                  </button>
-                </div>
-              </div>
+              <button
+                onClick={() => { setShowContact(false); setShowEmail(true); }}
+                className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
+              >
+                <Mail className="w-4 h-4" /> Write an email
+              </button>
             </div>
           </div>
         </div>,
         document.body
+      )}
+
+      {showEmail && (
+        <MailComposerDialog
+          start={{ mode: 'new', to: userEmail }}
+          onClose={() => setShowEmail(false)}
+          onSent={() => setShowEmail(false)}
+        />
       )}
     </>
   );

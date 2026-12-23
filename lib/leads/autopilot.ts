@@ -19,8 +19,11 @@
 
 import { createAdminClient } from '@/lib/db/supabase-admin';
 import { resend } from '@/lib/email/resend';
-import { buildSignatureHtml, buildSignatureText, nameFromEmail } from '@/lib/email/signature';
+import { nameFromEmail } from '@/lib/email/signature';
 import { getOpsAdminEmailList } from '@/lib/ops/access';
+import { parseAddress } from '@/lib/ops/mail/addresses';
+import { textToHtml } from '@/lib/ops/mail/html';
+import { sendOpsMail } from '@/lib/ops/mail/send';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -290,8 +293,8 @@ async function notifyAdminsOfHook(db: SupabaseAdmin, enrollment: AutopilotRow, r
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Prefer the lead's assignee, then whoever enrolled the lead. A rep qualifies
-// when they have an agent_contact_email (their @keystoneweb.ca handle — the
-// same identity the ops Email tab sends from). Falls back to the configured
+// when they are an admin with a work_email (their @keystoneweb.ca address, the same identity
+// the ops Email tab sends from). Falls back to the configured
 // autopilot address when no rep handle is available.
 async function resolveSender(db: SupabaseAdmin, enrollment: AutopilotRow, lead: LeadRow): Promise<AutopilotSender> {
   const candidateIds = [lead.assignee_user_id, enrollment.enrolled_by_user_id]
@@ -300,16 +303,17 @@ async function resolveSender(db: SupabaseAdmin, enrollment: AutopilotRow, lead: 
   if (candidateIds.length > 0) {
     const { data: users } = await db
       .from('users')
-      .select('id, email, agent_contact_email')
-      .in('id', candidateIds);
+      .select('id, work_email, work_name')
+      .in('id', candidateIds)
+      .eq('is_admin', true);
 
     for (const candidateId of candidateIds) {
       const user = (users ?? []).find((u) => u.id === candidateId);
-      const contactEmail = user?.agent_contact_email?.toLowerCase().trim();
-      if (user && contactEmail) {
+      const workEmail = user?.work_email?.toLowerCase().trim();
+      if (user && workEmail) {
         return {
-          fromEmail: contactEmail,
-          senderName: nameFromEmail(user.email ?? contactEmail),
+          fromEmail: workEmail,
+          senderName: user.work_name?.trim() || nameFromEmail(workEmail),
           userId: user.id,
         };
       }
@@ -495,45 +499,22 @@ async function decideNextAction(context: DecisionContext): Promise<Decision> {
 async function sendAutopilotEmail(db: SupabaseAdmin, enrollment: AutopilotRow, lead: LeadRow, sender: AutopilotSender, subject: string, body: string) {
   if (!lead.email) throw new Error('Lead has no email');
 
-  // Same format as the manual ops Email tab: rep identity, body, and the
-  // standard Keystone signature block.
-  const { data, error } = await resend.emails.send({
-    from: `${sender.senderName} <${sender.fromEmail}>`,
-    to: [lead.email],
+  const to = parseAddress(lead.email);
+  if (!to) throw new Error(`Lead email is not valid: ${lead.email}`);
+
+  // Goes out exactly like mail written in the ops Email tab: the rep's own
+  // address, the standard signature, a copy in their Sent folder, and an entry
+  // on the lead's timeline. Replies come back to the same conversation.
+  const result = await sendOpsMail(db, {
+    sender: { userId: sender.userId, email: sender.fromEmail, name: sender.senderName },
+    mode: 'new',
+    to: [to],
     subject,
-    replyTo: sender.fromEmail,
-    html: `
-      <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1f2937;">
-        <div style="margin: 0 0 24px 0;">${escapeHtml(body).replace(/\n/g, '<br/>')}</div>
-        ${buildSignatureHtml({ senderName: sender.senderName, fromEmail: sender.fromEmail })}
-      </div>
-    `,
-    text: `${body}\n\n${buildSignatureText({ senderName: sender.senderName, fromEmail: sender.fromEmail })}`,
+    html: textToHtml(body),
+    leadNote: `[autopilot] ${subject}`,
   });
-  if (error) throw new Error(`Resend: ${error.message}`);
-
-  // Mirror the manual ops email flow so replies and timelines stay in sync,
-  // attributed to the rep so the thread shows up in their ops inbox.
-  const { data: sentRow } = await db
-    .from('ops_sent_emails')
-    .insert({
-      sent_by_user_id: sender.userId,
-      from_email: sender.fromEmail,
-      to_email: lead.email.toLowerCase(),
-      subject,
-      resend_id: data?.id ?? null,
-    })
-    .select('id')
-    .single();
-
-  await db.from('lead_contact_events').insert({
-    lead_id: lead.id,
-    kind: 'email_sent',
-    occurred_at: new Date().toISOString(),
-    notes: `[autopilot] ${subject}`,
-    created_by_user_id: sender.userId,
-    ops_sent_email_id: sentRow?.id ?? null,
-  });
+  if (!result.ok) throw new Error(result.error);
+  await result.finish();
 
   await logEvent(db, enrollment, 'email_sent', subject, { subject, body, from: sender.fromEmail });
 }

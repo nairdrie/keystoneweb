@@ -31,6 +31,13 @@ const DEFAULTS: Record<string, () => Row> = {
   oauth_refresh_tokens: () => ({ revoked_at: null }),
   blog_posts: () => ({ is_published: false, is_featured: false, is_archived: false, tags: [], published_at: null, excerpt: null, content: null, cover_image: null, author: null, sort_order: 0 }),
   api_tokens: () => ({ scopes: ['sites:read', 'sites:write'], revoked_at: null, expires_at: null, last_used_at: null }),
+  support_requests: () => ({
+    thread_id: null, mailbox_user_id: null, sent_by_user_id: null, direction: 'inbound', from_name: null, to_addrs: [], cc_addrs: [], bcc_addrs: [],
+    reply_to_addrs: [], participants: '', subject: null, body_text: null, body_html: null, attachments: [], message_id_header: null, in_reply_to: null,
+    references_header: null, resend_email_id: null, status: 'open', priority: 'normal', notes: null, is_read: false, message_count: 1, last_snippet: null,
+    last_message_at: new Date().toISOString(), last_inbound_at: new Date().toISOString(), trashed_at: null,
+  }),
+  ops_email_drafts: () => ({ mode: 'new', parent_id: null, to_text: '', cc_text: '', bcc_text: '', subject: '', body_html: '', attachments: [] }),
 };
 
 const UNIQUE: Record<string, string[][]> = {

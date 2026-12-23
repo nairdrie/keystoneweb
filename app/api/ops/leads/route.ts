@@ -8,8 +8,7 @@ export const maxDuration = 30;
 
 // POST /api/ops/leads — create a new lead.
 // Used by the NewLeadButton modal on /ops/leads. Accepts JSON OR
-// multipart/form-data (when an image is being uploaded). Both admins and
-// agents may create leads; full visibility is enforced at the page level.
+// multipart/form-data (when an image is being uploaded).
 export async function POST(request: NextRequest) {
   const access = await requireOpsAccess();
   if (!access) {

@@ -11,7 +11,10 @@ const realResend = new Resend(process.env.RESEND_API_KEY);
  */
 export const resend = {
   emails: {
-    async send(payload: Parameters<typeof realResend.emails.send>[0]) {
+    async send(
+      payload: Parameters<typeof realResend.emails.send>[0],
+      options?: Parameters<typeof realResend.emails.send>[1],
+    ) {
       if (IS_STAGING) {
         const p = payload as { from?: unknown; to?: unknown; subject?: unknown };
         console.log('[staging] email send skipped', {
@@ -23,7 +26,7 @@ export const resend = {
           ReturnType<typeof realResend.emails.send>
         >;
       }
-      return realResend.emails.send(payload);
+      return realResend.emails.send(payload, options);
     },
   },
 };

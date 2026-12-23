@@ -1,7 +1,9 @@
 import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { parseHost } from '@/lib/env/domain';
-import { getOpsAccessContext } from '@/lib/ops/access';
+import { APP_URL, parseHost } from '@/lib/env/domain';
+import { requireOpsAccess } from '@/lib/ops/access';
+import { mailboxFilter } from '@/lib/ops/mail/identity';
 import OpsOverviewDashboard from './OpsOverviewDashboard';
 import type { DashboardEvent } from './dashboard-helpers';
 
@@ -71,8 +73,10 @@ function countByStatus(rows: SubscriptionRow[]) {
 }
 
 export default async function OpsOverviewPage() {
+  const access = await requireOpsAccess();
+  if (!access) redirect(APP_URL);
+
   const db = createAdminClient();
-  const access = await getOpsAccessContext();
   const requestHeaders = await headers();
   const host = requestHeaders.get('host') || '';
   const opsBasePath = parseHost(host).kind === 'ops' ? '' : '/ops';
@@ -80,42 +84,47 @@ export default async function OpsOverviewPage() {
   const day30 = isoDaysAgo(30);
   const day730 = isoDaysAgo(730);
 
-  let supportCountQuery = db
-    .from('support_requests')
-    .select('id', { count: 'exact', head: true })
-    .in('status', ['open', 'in_progress']);
+  // Conversations (not single messages) in the inboxes this person can see.
+  const inScope = mailboxFilter({ userId: access.userId });
 
-  let urgentSupportQuery = db
+  const supportCountQuery = db
     .from('support_requests')
     .select('id', { count: 'exact', head: true })
+    .is('thread_id', null)
+    .is('trashed_at', null)
+    .not('last_inbound_at', 'is', null)
     .in('status', ['open', 'in_progress'])
-    .in('priority', ['urgent', 'high']);
+    .or(inScope);
 
-  let supportItemsQuery = db
+  const urgentSupportQuery = db
+    .from('support_requests')
+    .select('id', { count: 'exact', head: true })
+    .is('thread_id', null)
+    .is('trashed_at', null)
+    .not('last_inbound_at', 'is', null)
+    .in('status', ['open', 'in_progress'])
+    .in('priority', ['urgent', 'high'])
+    .or(inScope);
+
+  const supportItemsQuery = db
     .from('support_requests')
     .select('id, subject, status, priority, created_at')
+    .is('thread_id', null)
+    .is('trashed_at', null)
+    .not('last_inbound_at', 'is', null)
     .in('status', ['open', 'in_progress'])
-    .order('created_at', { ascending: false })
+    .or(inScope)
+    .order('last_message_at', { ascending: false })
     .limit(6);
 
-  if (access && !access.isAdmin && access.agentContactEmail) {
-    supportCountQuery = supportCountQuery.eq('from_email', access.agentContactEmail);
-    urgentSupportQuery = urgentSupportQuery.eq('from_email', access.agentContactEmail);
-    supportItemsQuery = supportItemsQuery.eq('from_email', access.agentContactEmail);
-  }
+  const launchCountQuery = db.from('launch_requests').select('id', { count: 'exact', head: true }).eq('status', 'new');
 
-  const launchCountQuery = access?.isAdmin
-    ? db.from('launch_requests').select('id', { count: 'exact', head: true }).eq('status', 'new')
-    : Promise.resolve({ count: 0 });
-
-  const launchItemsQuery = access?.isAdmin
-    ? db
-      .from('launch_requests')
-      .select('id, name, email, business_name, status, created_at')
-      .eq('status', 'new')
-      .order('created_at', { ascending: false })
-      .limit(6)
-    : Promise.resolve({ data: [] });
+  const launchItemsQuery = db
+    .from('launch_requests')
+    .select('id, name, email, business_name, status, created_at')
+    .eq('status', 'new')
+    .order('created_at', { ascending: false })
+    .limit(6);
 
   const [
     { count: totalUsers },
@@ -240,8 +249,6 @@ export default async function OpsOverviewPage() {
       recentSites={(recentSiteRows ?? []) as SiteRow[]}
       refreshedAt={refreshedAt}
       opsBasePath={opsBasePath}
-      canViewUsers={access?.isAdmin ?? false}
-      canViewLaunch={access?.isAdmin ?? false}
     />
   );
 }

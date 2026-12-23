@@ -43,7 +43,7 @@ type LaunchRequest = {
   assignee?: { id: string; email: string | null; business_name: string | null } | null;
   site?: { id: string; site_slug: string | null } | null;
   lead?: { id: string; business_name: string | null } | null;
-  assignee_options?: Array<{ id: string; email: string; business_name: string | null; is_admin: boolean }>;
+  assignee_options?: Array<{ id: string; email: string; business_name: string | null }>;
 };
 
 const STATUSES = [
@@ -267,7 +267,7 @@ export default function LaunchRequestDetailPage() {
               <option value="">Unassigned</option>
               {(req.assignee_options ?? []).map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.business_name || a.email}{a.is_admin ? ' · admin' : ''}
+                  {a.business_name || a.email}
                 </option>
               ))}
             </select>

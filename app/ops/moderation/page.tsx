@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { getOpsAccessContext } from '@/lib/ops/access';
+import { requireOpsAccess } from '@/lib/ops/access';
 import { APP_URL } from '@/lib/env/domain';
 import ModerationQueue from './ModerationQueue';
 
@@ -32,8 +32,8 @@ export default async function OpsModerationPage({
 }: {
   searchParams: Promise<{ reviewed?: string }>;
 }) {
-  const access = await getOpsAccessContext();
-  if (!access || (!access.isAdmin && !access.isAgent)) {
+  const access = await requireOpsAccess();
+  if (!access) {
     redirect(APP_URL);
   }
 
@@ -147,7 +147,7 @@ export default async function OpsModerationPage({
         </div>
       )}
 
-      <ModerationQueue events={enriched} showReviewed={showReviewed} isAdmin={access.isAdmin} />
+      <ModerationQueue events={enriched} showReviewed={showReviewed} />
     </div>
   );
 }
