@@ -1,8 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { Webhook } from 'svix';
 import { Resend } from 'resend';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { sendSupportRequestNotification, sendContactFormNotification } from '@/lib/email';
+import { sendContactFormNotification } from '@/lib/email';
 import { triageContactSubmission } from '@/lib/contact/triage';
 import { extractRowIdFromMessageId, normalizeMessageId, parseReferencesHeader, parseOwnerReplyAddress, buildMessageId, buildReferencesHeader } from '@/lib/email/threading';
 import { stripQuotedText, stripQuotedHtml } from '@/lib/email/quoted-text';
@@ -10,7 +10,9 @@ import { sendComposedEmail } from '@/lib/email';
 import { sanitizeEmailHtml } from '@/lib/email/sanitize';
 import { isProEntitled } from '@/lib/subscription/access';
 import { buildSendFrom, listSiteInboxAddresses, resolvePrimaryAddress } from '@/lib/email/inbox-addresses';
-import { getOpsAdminEmailList } from '@/lib/ops/access';
+import { deliveredTo, receiveOpsMail } from '@/lib/ops/mail/inbound';
+
+export const maxDuration = 120;
 
 /**
  * POST /api/webhooks/resend-inbound
@@ -18,7 +20,7 @@ import { getOpsAdminEmailList } from '@/lib/ops/access';
  * Receives inbound emails forwarded by Resend.
  *
  * Routing:
- *   - Emails to *@keystoneweb.ca → ops support_requests table (existing)
+ *   - Emails to *@keystoneweb.ca → ops panel mail (lib/ops/mail/inbound.ts)
  *   - Emails to {subdomain}@kswd.ca → customer contact_submissions inbox (Pro only)
  *
  * Setup in Resend dashboard:
@@ -175,9 +177,8 @@ export async function POST(request: NextRequest) {
   // Normalise all recipient addresses for custom-domain lookup
   const normalisedRecipients = toAddresses.map(addr => addr.toLowerCase().trim());
 
-  const hasOpsRecipient = toAddresses.some(
-    addr => addr.toLowerCase().trim().endsWith('@keystoneweb.ca')
-  );
+  // Counts Cc and Bcc too, or mail that only copies us in would be dropped
+  const hasOpsRecipient = deliveredTo(emailData).some(addr => addr.endsWith('@keystoneweb.ca'));
 
   // --------------------------------------------------------------------------
   // Owner reply-by-email
@@ -598,82 +599,20 @@ export async function POST(request: NextRequest) {
   }
 
   // -------------------------------------------------------------------------
-  // Existing ops/support routing for @keystoneweb.ca
+  // Mail for @keystoneweb.ca: the ops panel
   // -------------------------------------------------------------------------
-  const isOpsSender = fromEmail.toLowerCase().endsWith('@keystoneweb.ca');
-  if (isOpsSender) {
-    console.log(`[resend-inbound] Ops self-email detected from ${fromEmail} - will save to DB but skip notification.`);
-  }
-
-  // Deduplicate by Resend email_id (most reliable unique key)
-  const dedupKey = emailId || messageId;
-  if (dedupKey) {
-    const { data: existing } = await admin
-      .from('support_requests')
-      .select('id')
-      .eq('resend_email_id', dedupKey)
-      .maybeSingle();
-
-    if (existing) {
-      console.log(`[resend-inbound] Duplicate ${dedupKey}, skipping`);
-      return NextResponse.json({ received: true, duplicate: true });
-    }
-  }
-
-  // Fetch body via Resend SDK
-  const { bodyText, bodyHtml, log } = await fetchResendEmailBody(emailId);
-  let opsBodyText = bodyText;
-  const opsBodyHtml = bodyHtml;
-
-  // If body is still empty, store the diagnostic log as body_text
-  if (!opsBodyText && !opsBodyHtml && log.length > 0) {
-    opsBodyText = `[WEBHOOK DEBUG — body fetch failed]\n\n${log.join('\n')}\n\nWebhook payload.data keys: [${Object.keys(emailData ?? {}).join(', ')}]\nemail_id: ${emailId}\nfrom: ${fromRaw}\nsubject: ${subject}`;
-  }
-
-  // Thread detection: scan body for ref:UUID token from ops replies
-  let threadId: string | null = null;
-  const refMatch = (opsBodyText ?? '').match(/ref:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)
-    ?? (opsBodyHtml ?? '').match(/ref:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-  if (refMatch) {
-    const candidateId = refMatch[1];
-    // Verify the referenced ticket exists
-    const { data: rootTicket } = await admin
-      .from('support_requests')
-      .select('id, thread_id')
-      .eq('id', candidateId)
-      .maybeSingle();
-    if (rootTicket) {
-      // Point to the root of the chain (if the ref is itself a reply, follow to root)
-      threadId = rootTicket.thread_id ?? rootTicket.id;
-    }
-  }
-
-  const { error } = await admin.from('support_requests').insert({
-    from_email: fromEmail,
-    from_name: fromName,
-    subject,
-    body_text: opsBodyText,
-    body_html: opsBodyHtml,
-    resend_email_id: dedupKey || null,
-    thread_id: threadId,
-    status: threadId ? 'in_progress' : 'open',
-    priority: 'normal',
-  });
-
-  if (error) {
-    console.error('[resend-inbound] Failed to store support request:', error);
+  const result = await receiveOpsMail(admin, emailData);
+  if (result.status === 'failed') {
     return NextResponse.json({ error: 'Storage failed' }, { status: 500 });
   }
-
-  console.log(`[resend-inbound] New support request stored from ${fromEmail}: ${subject}`);
-
-  // Notify ops admins only if not an ops sender
-  if (!isOpsSender) {
-    const adminEmails = await getOpsAdminEmailList();
-
-    const bodyPreview = opsBodyText ? opsBodyText.slice(0, 300) : null;
-    await sendSupportRequestNotification({ fromName, fromEmail, subject, bodyPreview }, adminEmails);
+  if (result.status === 'invalid') {
+    return NextResponse.json({ error: 'Missing from email' }, { status: 400 });
   }
+  if (result.status === 'duplicate') {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+  // The message is safe. Notifications and attachment copies don't need to hold up the webhook.
+  after(result.finish);
 
   return NextResponse.json({ received: true });
 }

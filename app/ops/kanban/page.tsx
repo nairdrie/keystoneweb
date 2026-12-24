@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { getOpsAccessContext } from '@/lib/ops/access';
+import { requireOpsAccess } from '@/lib/ops/access';
 import { OPS_TICKET_STATUSES, type OpsAssigneeOption, type OpsTicket, type OpsTicketStatus } from '@/lib/ops/kanban';
 import { APP_URL } from '@/lib/env/domain';
 import KanbanBoardClient from './KanbanBoardClient';
@@ -9,8 +9,8 @@ export const metadata = { title: 'Keystone Ops Kanban' };
 const INITIAL_STATUS_PAGE_SIZE = 20;
 
 export default async function OpsKanbanPage() {
-  const access = await getOpsAccessContext();
-  if (!access || (!access.isAdmin && !access.isAgent)) {
+  const access = await requireOpsAccess();
+  if (!access) {
     redirect(APP_URL);
   }
 
@@ -41,17 +41,12 @@ export default async function OpsKanbanPage() {
       .eq('status', status.value)
   );
 
-  const [ticketBatchResults, ticketCountResults, agentsResult, adminsResult, clientTagsResult] = await Promise.all([
+  const [ticketBatchResults, ticketCountResults, adminsResult, clientTagsResult] = await Promise.all([
     Promise.all(ticketBatchQueries),
     Promise.all(ticketCountQueries),
     db
       .from('users')
-      .select('id, email, business_name, is_agent, is_admin')
-      .eq('is_agent', true)
-      .order('email', { ascending: true }),
-    db
-      .from('users')
-      .select('id, email, business_name, is_agent, is_admin')
+      .select('id, email, business_name')
       .eq('is_admin', true)
       .order('email', { ascending: true }),
     distinctClientTagsQuery,
@@ -66,9 +61,6 @@ export default async function OpsKanbanPage() {
     if (result.error) {
       console.error('[ops/kanban page counts]', OPS_TICKET_STATUSES[index]?.value, result.error);
     }
-  }
-  if (agentsResult.error) {
-    console.error('[ops/kanban page agents]', agentsResult.error);
   }
   if (adminsResult.error) {
     console.error('[ops/kanban page admins]', adminsResult.error);
@@ -90,48 +82,9 @@ export default async function OpsKanbanPage() {
     left.localeCompare(right, undefined, { sensitivity: 'base' })
   );
 
-  const peopleById = new Map<string, {
-    id: string;
-    email: string;
-    business_name: string | null;
-    is_agent: boolean;
-    is_admin: boolean;
-  }>();
-
-  for (const row of [
-    ...(agentsResult.data ?? []),
-    ...(adminsResult.data ?? []),
-  ]) {
-    if (!row?.id || !row.email) continue;
-    const email = row.email.toLowerCase();
-    const existing = peopleById.get(row.id);
-
-    peopleById.set(row.id, {
-      id: row.id,
-      email,
-      business_name: row.business_name ?? existing?.business_name ?? null,
-      is_agent: Boolean(row.is_agent || existing?.is_agent),
-      is_admin: Boolean(row.is_admin || existing?.is_admin),
-    });
-  }
-
-  const assignees: OpsAssigneeOption[] = [...peopleById.values()]
-    .map((person): OpsAssigneeOption => ({
-      id: person.id,
-      email: person.email,
-      name: person.business_name,
-      kind: person.is_admin && person.is_agent
-        ? 'admin_agent'
-        : person.is_admin
-          ? 'admin'
-          : 'agent',
-    }))
-    .sort((left, right) => {
-      const leftRank = left.kind === 'admin' ? 0 : left.kind === 'admin_agent' ? 1 : 2;
-      const rightRank = right.kind === 'admin' ? 0 : right.kind === 'admin_agent' ? 1 : 2;
-      if (leftRank !== rightRank) return leftRank - rightRank;
-      return left.email.localeCompare(right.email);
-    });
+  const assignees: OpsAssigneeOption[] = (adminsResult.data ?? [])
+    .filter((row) => row.id && row.email)
+    .map((row) => ({ id: row.id, email: row.email.toLowerCase(), name: row.business_name }));
 
   const initialTickets = ticketBatchResults.flatMap((result) => (result.data ?? []) as OpsTicket[]);
   const statusCounts = Object.fromEntries(
@@ -145,7 +98,6 @@ export default async function OpsKanbanPage() {
       assignees={assignees}
       clientTags={clientTags}
       currentUserId={access.userId}
-      canDelete={access.isAdmin || access.isAgent}
     />
   );
 }

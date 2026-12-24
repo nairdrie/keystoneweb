@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { createPortal } from 'react-dom';
-import EmailComposer from '@/app/ops/email/EmailComposer';
+import { formatAddress } from '@/lib/ops/mail/addresses';
+import MailComposerDialog from '@/app/ops/email/MailComposerDialog';
 import {
   CONTACT_EVENT_KIND_LABELS,
   CONTACT_EVENT_KINDS,
@@ -116,7 +116,7 @@ type Lead = {
         created_at: string;
       }
   >;
-  assignee_options: Array<{ id: string; email: string; business_name: string | null; is_admin: boolean }>;
+  assignee_options: Array<{ id: string; email: string; business_name: string | null }>;
   template_sites: Array<{
     id: string;
     site_slug: string | null;
@@ -157,7 +157,6 @@ export default function LeadDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
-  const [emailSenders, setEmailSenders] = useState<{ from_emails: string[]; senderName: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
 
   // Locally-edited buffers for free-form text fields
@@ -236,19 +235,6 @@ export default function LeadDetailPage() {
     } else {
       alert('Delete failed');
     }
-  }
-
-  async function openEmailModal() {
-    if (!emailSenders) {
-      try {
-        const res = await fetch('/api/ops/email/send');
-        const data = await res.json();
-        setEmailSenders({ from_emails: data.from_emails ?? [], senderName: '' });
-      } catch {
-        setEmailSenders({ from_emails: [], senderName: '' });
-      }
-    }
-    setShowEmail(true);
   }
 
   async function copyForAdvancedAiModel() {
@@ -392,7 +378,7 @@ export default function LeadDetailPage() {
         <div className="flex items-center gap-2">
           {lead.email && (
             <button
-              onClick={openEmailModal}
+              onClick={() => setShowEmail(true)}
               className="rounded-md bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-medium text-white transition-colors"
             >
               Send email
@@ -777,7 +763,7 @@ export default function LeadDetailPage() {
               <option value="">Unassigned</option>
               {lead.assignee_options.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.business_name || a.email}{a.is_admin ? ' · admin' : ''}
+                  {a.business_name || a.email}
                 </option>
               ))}
             </select>
@@ -945,44 +931,20 @@ export default function LeadDetailPage() {
         </div>
       </div>
 
-      {/* Email modal */}
-      {showEmail &&
-        emailSenders &&
-        createPortal(
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 overflow-y-auto py-8">
-            <div className="w-full max-w-lg">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-semibold text-white">
-                  Email {lead.contact_name ? `${lead.contact_name} <${lead.email}>` : lead.email}
-                </h3>
-                <button
-                  onClick={() => setShowEmail(false)}
-                  className="text-gray-400 hover:text-white text-xl leading-none"
-                >
-                  &times;
-                </button>
-              </div>
-              {emailSenders.from_emails.length === 0 ? (
-                <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-sm text-gray-400">
-                  No sender email available for your account.
-                </div>
-              ) : (
-                <EmailComposer
-                  availableFromEmails={emailSenders.from_emails}
-                  senderName={emailSenders.senderName}
-                  defaultTo={lead.email ?? ''}
-                  defaultSubject={
-                    lead.business_name ? `Following up — ${lead.business_name}` : ''
-                  }
-                  onSent={() => {
-                    refresh();
-                  }}
-                />
-              )}
-            </div>
-          </div>,
-          document.body,
-        )}
+      {showEmail && lead.email && (
+        <MailComposerDialog
+          start={{
+            mode: 'new',
+            to: formatAddress({ name: lead.contact_name, email: lead.email }),
+            subject: lead.business_name ? `Following up — ${lead.business_name}` : '',
+          }}
+          onClose={() => setShowEmail(false)}
+          onSent={() => {
+            setShowEmail(false);
+            refresh();
+          }}
+        />
+      )}
     </div>
   );
 }

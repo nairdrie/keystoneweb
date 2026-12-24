@@ -5,10 +5,9 @@ export interface OpsAccessContext {
   userId: string;
   userEmail: string | null;
   isAdmin: boolean;
-  isAgent: boolean;
-  agentContactEmail: string | null;
 }
 
+/** The signed-in user, admin or not. Use `requireOpsAccess` to guard something. */
 export async function getOpsAccessContext(): Promise<OpsAccessContext | null> {
   try {
     const supabase = await createClient();
@@ -21,7 +20,7 @@ export async function getOpsAccessContext(): Promise<OpsAccessContext | null> {
     const db = createAdminClient();
     const { data: profile } = await db
       .from('users')
-      .select('is_admin, is_agent, agent_contact_email')
+      .select('is_admin')
       .eq('id', user.id)
       .single();
 
@@ -29,21 +28,16 @@ export async function getOpsAccessContext(): Promise<OpsAccessContext | null> {
       userId: user.id,
       userEmail: user.email?.toLowerCase() ?? null,
       isAdmin: profile?.is_admin ?? false,
-      isAgent: profile?.is_agent ?? false,
-      agentContactEmail: profile?.agent_contact_email ?? null,
     };
   } catch {
     return null;
   }
 }
 
-export async function requireOpsAccess() {
+/** The signed-in admin, or null. The ops panel is for admins only. */
+export async function requireOpsAccess(): Promise<OpsAccessContext | null> {
   const context = await getOpsAccessContext();
-  if (!context || (!context.isAdmin && !context.isAgent)) {
-    return null;
-  }
-
-  return context;
+  return context?.isAdmin ? context : null;
 }
 
 export async function assertOpsAdmin(): Promise<boolean> {

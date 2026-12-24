@@ -41,7 +41,7 @@ export async function GET() {
     db.from('user_subscriptions').select('user_id', { count: 'exact', head: true }).eq('subscription_status', 'active'),
     db.from('sites').select('id', { count: 'exact', head: true }).not('user_id', 'is', null),
     db.from('sites').select('id', { count: 'exact', head: true }).eq('is_published', true),
-    db.from('support_requests').select('id', { count: 'exact', head: true }).in('status', ['open', 'in_progress']),
+    db.from('support_requests').select('id', { count: 'exact', head: true }).is('thread_id', null).is('trashed_at', null).not('last_inbound_at', 'is', null).in('status', ['open', 'in_progress']),
     db.from('analytics_events').select('id', { count: 'exact', head: true }).eq('event_type', 'user_signup').gte('created_at', day7),
     db.from('analytics_events').select('id', { count: 'exact', head: true }).eq('event_type', 'user_signup').gte('created_at', day30),
     db.from('analytics_events').select('id', { count: 'exact', head: true }).eq('event_type', 'site_create').gte('created_at', day30),

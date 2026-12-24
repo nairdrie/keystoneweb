@@ -20,7 +20,52 @@ export interface FakeSession {
 
 const RESERVED = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns']);
 
+/** Split `a.eq.1,and(b.is.null,c.eq."x,y")` on its top-level commas. */
+function splitGroup(group: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let part = '';
+  for (const ch of group) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === '(') depth++;
+    if (!quoted && ch === ')') depth--;
+    if (ch === ',' && !quoted && depth === 0) {
+      parts.push(part);
+      part = '';
+    } else part += ch;
+  }
+  return part ? [...parts, part] : parts;
+}
+
+/** One condition of an `or=(…)` filter: `column.op.value`, or a nested and()/or(). */
+function parseCondition(raw: string): (row: Row) => boolean {
+  const nested = raw.match(/^(and|or)\(([\s\S]*)\)$/);
+  if (nested) {
+    const inner = splitGroup(nested[2]).map(parseCondition);
+    return (row) => (nested[1] === 'and' ? inner.every((f) => f(row)) : inner.some((f) => f(row)));
+  }
+  const dot = raw.indexOf('.');
+  const column = raw.slice(0, dot);
+  const test = parseFilter(raw.slice(dot + 1).replace(/\."([\s\S]*)"$/, '.$1'));
+  return (row) => test(row[column]);
+}
+
+/** jsonb @>, for the arrays of objects the app stores. */
+function contains(have: unknown, want: unknown): boolean {
+  if (Array.isArray(want)) return Array.isArray(have) && want.every((w) => have.some((h) => contains(h, w)));
+  if (want && typeof want === 'object') {
+    return Boolean(have) && typeof have === 'object'
+      && Object.entries(want).every(([k, v]) => contains((have as Row)[k], v));
+  }
+  return have === want;
+}
+
 function parseFilter(raw: string): (v: unknown) => boolean {
+  if (raw.startsWith('not.')) {
+    const inner = parseFilter(raw.slice(4));
+    return (v) => !inner(v);
+  }
   const dot = raw.indexOf('.');
   const op = raw.slice(0, dot);
   const val = raw.slice(dot + 1);
@@ -31,9 +76,11 @@ function parseFilter(raw: string): (v: unknown) => boolean {
     case 'gt': return (v) => (s(v) ?? '') > val;
     case 'gte': return (v) => (s(v) ?? '') >= val;
     case 'lt': return (v) => (s(v) ?? '') < val;
+    case 'lte': return (v) => (s(v) ?? '') <= val;
+    case 'cs': return (v) => contains(v, JSON.parse(val));
     case 'is': return (v) => (val === 'null' ? v === null || v === undefined : s(v) === val);
     case 'in': {
-      const items = val.replace(/^\(|\)$/g, '').split(',').map((x) => x.trim().replace(/^"|"$/g, ''));
+      const items = splitGroup(val.replace(/^\(|\)$/g, '')).map((x) => x.trim().replace(/^"|"$/g, ''));
       return (v) => items.includes(s(v) as string);
     }
     case 'ilike':
@@ -43,6 +90,15 @@ function parseFilter(raw: string): (v: unknown) => boolean {
     }
     default: return () => true;
   }
+}
+
+/** storage-js uploads files as a form; keep just the file's bytes. */
+function fileFromForm(raw: Buffer, contentType: string): Buffer {
+  const boundary = contentType.match(/boundary=(.+)$/)?.[1];
+  if (!boundary) return raw;
+  const at = raw.lastIndexOf('Content-Disposition: form-data; name=""');
+  const start = raw.indexOf('\r\n\r\n', at) + 4;
+  return raw.subarray(start, raw.indexOf(`\r\n--${boundary}`, start));
 }
 
 const CORS = {
@@ -97,7 +153,38 @@ export async function startFakeSupabase(port: number) {
         res.writeHead(200, { 'Content-Type': 'image/jpeg' });
         return res.end(buf);
       }
+      // Private buckets: signed uploads, signed downloads, removal.
+      const signUpload = url.pathname.match(/^\/storage\/v1\/object\/upload\/sign\/([^/]+)\/(.+)$/);
+      if (signUpload) {
+        if (req.method === 'POST') return send(200, { url: `/object/upload/sign/${signUpload[1]}/${signUpload[2]}?token=upload-token` });
+        if (url.searchParams.get('token') !== 'upload-token') return send(400, { message: 'bad token' });
+        const path = decodeURIComponent(signUpload[2]);
+        db.storageObjects[`${signUpload[1]}/${path}`] = fileFromForm(raw, String(req.headers['content-type'] || ''));
+        return send(200, { Key: `${signUpload[1]}/${path}` });
+      }
+      const signed = url.pathname.match(/^\/storage\/v1\/object\/sign\/([^/]+)\/(.+)$/);
+      if (signed) {
+        const buf = db.storageObjects[`${signed[1]}/${decodeURIComponent(signed[2])}`];
+        if (!buf) return send(400, { error: 'not_found', message: 'Object not found' });
+        if (req.method === 'POST') return send(200, { signedURL: `/object/sign/${signed[1]}/${signed[2]}?token=read-token` });
+        const type = /\.png$/i.test(signed[2]) ? 'image/png' : 'application/octet-stream';
+        const name = url.searchParams.get('download');
+        res.writeHead(200, { 'Content-Type': type, ...CORS, ...(name ? { 'Content-Disposition': `attachment; filename="${name}"` } : {}) });
+        return res.end(buf);
+      }
+      const bucketOnly = url.pathname.match(/^\/storage\/v1\/object\/([^/]+)$/);
+      if (bucketOnly && req.method === 'DELETE') {
+        const { prefixes = [] } = JSON.parse(raw.toString() || '{}') as { prefixes?: string[] };
+        for (const p of prefixes) delete db.storageObjects[`${bucketOnly[1]}/${p}`];
+        return send(200, prefixes.map((name) => ({ name })));
+      }
       const up = url.pathname.match(/^\/storage\/v1\/object\/([^/]+)\/(.+)$/);
+      if (up && req.method === 'GET' && up[1] !== 'list') {
+        const buf = db.storageObjects[`${up[1]}/${decodeURIComponent(up[2])}`];
+        if (!buf) return send(400, { error: 'not_found', message: 'Object not found' });
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        return res.end(buf);
+      }
       if (up && req.method === 'POST') {
         const path = decodeURIComponent(up[2]);
         db.storageObjects[`${up[1]}/${path}`] = raw;
@@ -112,9 +199,16 @@ export async function startFakeSupabase(port: number) {
       const table = m[1];
       const prefer = String(req.headers.prefer || '');
       const wantsObject = String(req.headers.accept || '').includes('vnd.pgrst.object+json');
-      const filters: Array<[string, (v: unknown) => boolean]> = [];
-      for (const [k, v] of url.searchParams) if (!RESERVED.has(k)) filters.push([k, parseFilter(v)]);
-      const match = (r: Row) => filters.every(([k, f]) => f(r[k]));
+      const filters: Array<(row: Row) => boolean> = [];
+      for (const [k, v] of url.searchParams) {
+        if (RESERVED.has(k)) continue;
+        if (k === 'or' || k === 'and') filters.push(parseCondition(`${k}${v}`));
+        else {
+          const test = parseFilter(v);
+          filters.push((r) => test(r[k]));
+        }
+      }
+      const match = (r: Row) => filters.every((f) => f(r));
 
       const respond = (rows: Row[], total: number) => {
         const headers: Record<string, string> = {};
@@ -135,6 +229,7 @@ export async function startFakeSupabase(port: number) {
           const [col, dir] = order.split('.');
           rows.sort((a, b) => (String(a[col] ?? '') < String(b[col] ?? '') ? -1 : String(a[col] ?? '') > String(b[col] ?? '') ? 1 : 0) * (dir === 'desc' ? -1 : 1));
         }
+        rows = rows.slice(Number(url.searchParams.get('offset') || 0));
         const limit = url.searchParams.get('limit');
         if (limit) rows = rows.slice(0, Number(limit));
         return respond(rows, total);

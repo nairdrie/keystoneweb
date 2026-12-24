@@ -8,10 +8,17 @@ export function nameFromEmail(email: string): string {
     .join(' ');
 }
 
-const LOGO_URL = 'https://keystoneweb.ca/assets/logo/keystone-logo.png';
+// The www address: the bare domain redirects, and some email clients don't follow that for images.
+const LOGO_URL = 'https://www.keystoneweb.ca/assets/logo/keystone-logo.png';
 const SITE_URL = 'https://keystoneweb.ca';
+const COMPANY = 'Keystone Web Design';
 
-/** Inline-styled HTML signature block used in outbound emails. */
+/**
+ * The one signature for mail sent from the ops panel. Only the name and address
+ * change from person to person. The panel's previews render this same HTML.
+ *
+ * Tables with width/height attributes, because Outlook ignores most CSS sizes.
+ */
 export function buildSignatureHtml({
   senderName,
   fromEmail,
@@ -19,32 +26,20 @@ export function buildSignatureHtml({
   senderName: string;
   fromEmail: string;
 }): string {
-  return `
-    <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #e0e0e0;">
-      <table cellpadding="0" cellspacing="0" border="0" style="font-family: Arial, sans-serif;">
-        <tr>
-          <td style="padding-right: 16px; border-right: 2px solid #2563eb; vertical-align: top;">
-            <a href="${SITE_URL}" target="_blank" style="text-decoration: none;">
-              <img src="${LOGO_URL}" alt="Keystone Web Design" style="height: 48px; width: auto; display: block;" />
-            </a>
-          </td>
-          <td style="padding-left: 16px; vertical-align: top;">
-            <p style="margin: 0; font-size: 15px; font-weight: 700; color: #111827;">${escapeHtml(senderName)}</p>
-            <p style="margin: 2px 0 0 0; font-size: 13px; color: #6b7280;">Keystone Web Design</p>
-            <p style="margin: 8px 0 0 0; font-size: 12px; color: #9ca3af;">
-              <a href="mailto:${escapeHtml(fromEmail)}" style="color: #6b7280; text-decoration: none;">${escapeHtml(fromEmail)}</a>
-            </p>
-            <p style="margin: 4px 0 0 0; font-size: 12px;">
-              <a href="${SITE_URL}" style="color: #2563eb; text-decoration: none;">keystoneweb.ca</a>
-            </p>
-          </td>
-        </tr>
-      </table>
-    </div>
-  `;
+  const email = escapeHtml(fromEmail);
+  return `<table class="keystone_signature" cellpadding="0" cellspacing="0" border="0" role="presentation" style="margin-top:24px;border-collapse:collapse;font-family:Arial,Helvetica,sans-serif">
+<tr>
+<td valign="middle" style="padding:4px 16px 4px 0;border-right:2px solid #2563eb;vertical-align:middle"><a href="${SITE_URL}" target="_blank" style="text-decoration:none"><img src="${LOGO_URL}" alt="${COMPANY}" width="160" height="40" border="0" style="display:block;width:160px;height:40px;max-width:none"></a></td>
+<td valign="middle" style="padding:4px 0 4px 16px;vertical-align:middle">
+<div style="font-size:15px;line-height:20px;font-weight:bold;color:#111827">${escapeHtml(senderName)}</div>
+<div style="font-size:13px;line-height:18px;color:#6b7280">${COMPANY}</div>
+<div style="font-size:12px;line-height:18px"><a href="mailto:${email}" style="color:#6b7280;text-decoration:none">${email}</a> &nbsp;|&nbsp; <a href="${SITE_URL}" target="_blank" style="color:#2563eb;text-decoration:none">keystoneweb.ca</a></div>
+</td>
+</tr>
+</table>`;
 }
 
-/** Plain-text signature footer used in outbound emails. */
+/** The same signature for plain-text readers. "-- " (with the space) is the marker clients look for. */
 export function buildSignatureText({
   senderName,
   fromEmail,
@@ -52,7 +47,7 @@ export function buildSignatureText({
   senderName: string;
   fromEmail: string;
 }): string {
-  return `--\n${senderName}\nKeystone Web Design\n${fromEmail}\n${SITE_URL}`;
+  return `-- \n${senderName}\n${COMPANY}\n${fromEmail}\n${SITE_URL}`;
 }
 
 function escapeHtml(s: string): string {

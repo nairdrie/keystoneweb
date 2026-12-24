@@ -13,7 +13,7 @@ import { getMonthlyEquivalent, type AccountingMetrics, type Frequency } from '@/
  */
 export async function GET() {
   const access = await requireOpsAccess();
-  if (!access || (!access.isAdmin && !access.isAgent)) {
+  if (!access) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -22,16 +22,10 @@ export async function GET() {
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
   const yearStart = `${now.getFullYear()}-01-01T00:00:00.000Z`;
 
-  // ── Admin/agent user IDs to exclude from customer-facing counts ─────────
+  // ── Admin user IDs to exclude from customer-facing counts ───────────────
 
-  const [agentRows, adminRows] = await Promise.all([
-    db.from('users').select('id').eq('is_agent', true),
-    db.from('users').select('id').eq('is_admin', true),
-  ]);
-  const excludedUserIds = new Set<string>();
-  for (const row of [...(agentRows.data ?? []), ...(adminRows.data ?? [])]) {
-    if (row?.id) excludedUserIds.add(row.id);
-  }
+  const { data: adminRows } = await db.from('users').select('id').eq('is_admin', true);
+  const excludedUserIds = new Set<string>((adminRows ?? []).map((row) => row.id));
 
   // ── MRR from confirmed payments ─────────────────────────────────────────
   // For each active subscription, use the latest confirmed invoice payment.

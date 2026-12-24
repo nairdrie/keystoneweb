@@ -25,11 +25,9 @@ function SeverityBadge({ severity }: { severity: string }) {
 
 function EventRow({
   event,
-  isAdmin,
   onAction,
 }: {
   event: ModerationEvent;
-  isAdmin: boolean;
   onAction: (id: string, action: 'approved' | 'removed' | 'escalated', notes?: string) => void;
 }) {
   const [revealed, setRevealed] = useState(false);
@@ -137,15 +135,13 @@ function EventRow({
               >
                 Remove
               </button>
-              {isAdmin && (
-                <button
-                  onClick={() => handleAction('escalated')}
-                  disabled={loading}
-                  className="px-2 py-1 text-xs bg-red-800 text-red-200 rounded hover:bg-red-700 disabled:opacity-50"
-                >
-                  Escalate
-                </button>
-              )}
+              <button
+                onClick={() => handleAction('escalated')}
+                disabled={loading}
+                className="px-2 py-1 text-xs bg-red-800 text-red-200 rounded hover:bg-red-700 disabled:opacity-50"
+              >
+                Escalate
+              </button>
             </div>
           </div>
         )}
@@ -157,11 +153,9 @@ function EventRow({
 export default function ModerationQueue({
   events: initialEvents,
   showReviewed,
-  isAdmin,
 }: {
   events: ModerationEvent[];
   showReviewed: boolean;
-  isAdmin: boolean;
 }) {
   const [events, setEvents] = useState(initialEvents);
 
@@ -225,7 +219,6 @@ export default function ModerationQueue({
               <EventRow
                 key={event.id}
                 event={event}
-                isAdmin={isAdmin}
                 onAction={handleAction}
               />
             ))}

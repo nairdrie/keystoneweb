@@ -161,8 +161,8 @@ export async function middleware(request: NextRequest) {
 
   // ============================================================
   // STEP 1a: Ops dashboard — ops.{BASE_DOMAIN}
-  // Only users with is_admin=true (or is_agent=true) in the users table are
-  // allowed in. Everyone else is hard-redirected to the app root.
+  // Only users with is_admin=true in the users table are allowed in.
+  // Everyone else is hard-redirected to the app root.
   // ============================================================
   if (parsed.kind === 'ops') {
     // API routes pass through without redirect so the ops pages can call them
@@ -174,7 +174,6 @@ export async function middleware(request: NextRequest) {
     let userEmail: string | null = null;
     let userId: string | null = null;
     let isAdmin = false;
-    let isAgent = false;
     const opsCheckResponse = NextResponse.next();
 
     try {
@@ -201,17 +200,16 @@ export async function middleware(request: NextRequest) {
       if (userId) {
         const { data: profile } = await supabase
           .from('users')
-          .select('is_admin, is_agent')
+          .select('is_admin')
           .eq('id', userId)
           .single();
         isAdmin = profile?.is_admin ?? false;
-        isAgent = profile?.is_agent ?? false;
       }
     } catch {
       // Auth error → treat as not authenticated
     }
 
-    if (!userEmail || (!isAdmin && !isAgent)) {
+    if (!userEmail || !isAdmin) {
       console.log(`[Middleware] Ops access denied for: ${userEmail ?? 'unauthenticated'}`);
       return NextResponse.redirect(new URL(APP_URL));
     }

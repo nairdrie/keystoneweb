@@ -100,8 +100,6 @@ type Props = {
   recentSites: SiteLookup[];
   refreshedAt: string;
   opsBasePath: string;
-  canViewUsers: boolean;
-  canViewLaunch: boolean;
 };
 
 type EventFilter = 'all' | 'signups' | 'site_activity' | 'subscriptions';
@@ -920,8 +918,6 @@ export default function OpsOverviewDashboard({
   recentSites,
   refreshedAt,
   opsBasePath,
-  canViewUsers,
-  canViewLaunch,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1031,7 +1027,7 @@ export default function OpsOverviewDashboard({
           supporting={`${formatNumber(currentSignups)} signup${currentSignups === 1 ? '' : 's'} in period`}
           icon={<Users className="h-5 w-5" />}
           tone="neutral"
-          href={canViewUsers ? pathFor(opsBasePath, '/users') : undefined}
+          href={pathFor(opsBasePath, '/users')}
           delta={compare ? getDelta(currentSignups, previousSignups) : undefined}
         />
         <KpiCard
@@ -1080,7 +1076,7 @@ export default function OpsOverviewDashboard({
           supporting={stats.newLaunchRequests > 0 ? 'Needs review' : 'No new requests'}
           icon={<Rocket className="h-5 w-5" />}
           tone={stats.newLaunchRequests > 0 ? 'attention' : 'positive'}
-          href={canViewLaunch ? `${pathFor(opsBasePath, '/launch')}?status=new` : undefined}
+          href={`${pathFor(opsBasePath, '/launch')}?status=new`}
         />
       </section>
 

@@ -83,7 +83,6 @@ export type KanbanBoardProps = {
   assignees: OpsAssigneeOption[];
   clientTags: string[];
   currentUserId: string;
-  canDelete: boolean;
 };
 
 const STATUS_PAGE_SIZE = 20;
@@ -595,7 +594,6 @@ function DarkSelect({
 }
 
 function TicketModal({
-  canDelete,
   isOpen,
   isSaving,
   error,
@@ -608,7 +606,6 @@ function TicketModal({
   onSubmit,
   onDraftChange,
 }: {
-  canDelete: boolean;
   isOpen: boolean;
   isSaving: boolean;
   error: string;
@@ -738,7 +735,6 @@ function TicketModal({
                 {assignees.map((assignee) => (
                   <option key={assignee.id} value={assignee.id} className="bg-gray-950 text-white">
                     {formatAssigneeLabel(assignee)}
-                    {assignee.kind === 'admin' ? ' (Admin)' : assignee.kind === 'admin_agent' ? ' (Admin + Agent)' : ' (Agent)'}
                   </option>
                 ))}
               </DarkSelect>
@@ -759,7 +755,7 @@ function TicketModal({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              {editingTicket && canDelete && (
+              {editingTicket && (
                 <button
                   type="button"
                   onClick={onDelete}
@@ -817,7 +813,6 @@ export default function KanbanBoard({
   assignees,
   clientTags,
   currentUserId,
-  canDelete,
 }: KanbanBoardProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1254,7 +1249,7 @@ export default function KanbanBoard({
   }
 
   async function deleteTicket() {
-    if (!editingTicketId || !canDelete) return;
+    if (!editingTicketId) return;
     if (!window.confirm('Delete this ticket permanently?')) return;
 
     setIsSaving(true);
@@ -1501,7 +1496,7 @@ export default function KanbanBoard({
             <p className="text-xs uppercase tracking-[0.24em] text-gray-500">Operations</p>
             <h1 className="mt-2 text-3xl font-semibold text-white">Kanban</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-400">
-              A shared ticket board for admins and agents to track work across backlog, delivery, review, and resolution.
+              A shared ticket board to track work across backlog, delivery, review, and resolution.
             </p>
           </div>
           <div className="mx-4 flex items-center gap-3 self-start sm:mx-6 lg:mx-8">
@@ -1778,7 +1773,6 @@ export default function KanbanBoard({
       </div>
 
       <TicketModal
-        canDelete={canDelete}
         isOpen={editorOpen}
         isSaving={isSaving}
         error={error}

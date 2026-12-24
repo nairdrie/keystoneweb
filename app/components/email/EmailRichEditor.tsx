@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 
 interface Props {
-  siteId: string;
+  /** Site whose storage holds pasted images. Leave out when `onImageFile` handles them. */
+  siteId?: string;
+  /** Take pasted, dropped and picked images yourself, e.g. to attach them. */
+  onImageFile?: (file: File) => void;
   value: string;
   /** onChange(html, plainText) */
   onChange: (html: string, plainText: string) => void;
@@ -21,6 +24,9 @@ interface Props {
   minHeight?: number;
   /** When set, the editor body scrolls internally past this height. */
   maxHeight?: number | string;
+  /** Extra classes for the text area, e.g. to match how the mail will be spaced. */
+  editorClassName?: string;
+  autoFocus?: boolean;
 }
 
 function ToolbarBtn({
@@ -61,11 +67,14 @@ function Divider() {
  */
 export default function EmailRichEditor({
   siteId,
+  onImageFile,
   value,
   onChange,
   placeholder = 'Write your message…',
   minHeight = 220,
   maxHeight,
+  editorClassName = '',
+  autoFocus = false,
 }: Props) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -75,6 +84,7 @@ export default function EmailRichEditor({
 
   const editor = useEditor({
     immediatelyRender: false,
+    autofocus: autoFocus ? 'start' : false,
     extensions: [
       StarterKit.configure({ heading: { levels: [2, 3] } }),
       Underline,
@@ -90,7 +100,7 @@ export default function EmailRichEditor({
     },
     editorProps: {
       attributes: {
-        class: 'prose prose-sm prose-slate max-w-none outline-none focus:outline-none px-3 py-2.5',
+        class: `prose prose-sm prose-slate max-w-none outline-none focus:outline-none px-3 py-2.5 ${editorClassName}`,
         style: `min-height: ${minHeight}px;`,
       },
       // Intercept pasted/dropped images and upload them
@@ -125,7 +135,11 @@ export default function EmailRichEditor({
   }, [value, editor]);
 
   async function uploadAndInsert(file: File) {
-    if (!editor) return;
+    if (onImageFile) {
+      onImageFile(file);
+      return;
+    }
+    if (!editor || !siteId) return;
     setUploadError(null);
     setUploading(true);
     try {

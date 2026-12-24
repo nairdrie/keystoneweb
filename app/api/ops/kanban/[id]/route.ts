@@ -25,8 +25,8 @@ function cleanOptionalText(value: unknown) {
 async function loadOpsAssignees(db: ReturnType<typeof createAdminClient>) {
   const { data, error } = await db
     .from('users')
-    .select('id, email, business_name, is_agent, is_admin')
-    .or('is_agent.eq.true,is_admin.eq.true')
+    .select('id, email, business_name')
+    .eq('is_admin', true)
     .order('email', { ascending: true });
 
   if (error) {
@@ -37,11 +37,6 @@ async function loadOpsAssignees(db: ReturnType<typeof createAdminClient>) {
     id: row.id as string,
     email: String(row.email).toLowerCase(),
     name: row.business_name ? String(row.business_name) : null,
-    kind: row.is_admin && row.is_agent
-      ? 'admin_agent'
-      : row.is_admin
-        ? 'admin'
-        : 'agent',
   })) as OpsAssigneeOption[]);
 }
 

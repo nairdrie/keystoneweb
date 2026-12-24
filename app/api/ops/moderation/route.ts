@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { getOpsAccessContext } from '@/lib/ops/access';
+import { requireOpsAccess } from '@/lib/ops/access';
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
@@ -8,8 +8,8 @@ import { NextRequest, NextResponse } from 'next/server';
  * Body: { id: string, action: 'approved' | 'removed' | 'escalated', notes?: string }
  */
 export async function POST(request: NextRequest) {
-  const access = await getOpsAccessContext();
-  if (!access || (!access.isAdmin && !access.isAgent)) {
+  const access = await requireOpsAccess();
+  if (!access) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

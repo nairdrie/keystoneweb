@@ -10,7 +10,6 @@ import KeystoneOperationsLogoImage from '@/assets/logo/keystone-operations-logo.
 export default function OpsHeader({
   userEmail,
   openSupportCount = 0,
-  isAdmin = false,
   pendingModerationCount = 0,
   newLaunchCount = 0,
   newLeadsCount = 0,
@@ -18,7 +17,6 @@ export default function OpsHeader({
 }: {
   userEmail?: string;
   openSupportCount?: number;
-  isAdmin?: boolean;
   pendingModerationCount?: number;
   newLaunchCount?: number;
   newLeadsCount?: number;
@@ -41,15 +39,14 @@ export default function OpsHeader({
   const navLinks = [
     { href: '/', label: 'Overview' },
     { href: '/kanban', label: 'Kanban' },
-    ...(isAdmin ? [{ href: '/users', label: 'Users' }] : []),
+    { href: '/users', label: 'Users' },
     { href: '/support', label: 'Email', count: openSupportCount },
     { href: '/leads', label: 'Leads', count: newLeadsCount },
     { href: '/autopilot', label: 'Autopilot' },
-    ...(isAdmin ? [{ href: '/launch', label: 'Launch', count: newLaunchCount }] : []),
+    { href: '/launch', label: 'Launch', count: newLaunchCount },
     { href: '/moderation', label: 'Moderation', count: pendingModerationCount },
-    ...(isAdmin ? [{ href: '/agents', label: 'Agents' }] : []),
     { href: '/accounting', label: 'Accounting' },
-    ...(isAdmin ? [{ href: '/marketing', label: 'Marketing' }] : []),
+    { href: '/marketing', label: 'Marketing' },
     { href: '/scraper', label: 'Scraper' },
   ];
 
@@ -95,11 +92,6 @@ export default function OpsHeader({
             {userEmail && (
               <span className="hidden sm:inline text-xs text-gray-500 font-mono">{userEmail}</span>
             )}
-            {!isAdmin && (
-              <span className="hidden sm:inline text-xs text-violet-400 bg-violet-400/10 px-2 py-0.5 rounded font-medium">
-                Agent
-              </span>
-            )}
 
             {/* Hamburger Button */}
             <button
@@ -138,9 +130,6 @@ export default function OpsHeader({
           {userEmail && (
             <div className="pt-4 pb-2 border-t border-gray-800">
               <div className="px-3 text-xs text-gray-500 font-mono truncate">{userEmail}</div>
-              {!isAdmin && (
-                <div className="px-3 mt-1 text-xs text-violet-400">Agent</div>
-              )}
             </div>
           )}
         </div>

@@ -304,26 +304,12 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
   return NextResponse.json({ success: true });
 }
 
-// Returns the same admin+agent merged list used by /api/ops/launch/[id].
+// Anyone who can be given a lead: the admins. Same list as /api/ops/launch/[id].
 async function fetchAssigneeOptions(db: ReturnType<typeof createAdminClient>) {
-  const [agentsResult, adminsResult] = await Promise.all([
-    db.from('users').select('id, email, business_name, is_agent, is_admin').eq('is_agent', true),
-    db.from('users').select('id, email, business_name, is_agent, is_admin').eq('is_admin', true),
-  ]);
-
-  const peopleById = new Map<string, { id: string; email: string; business_name: string | null; is_admin: boolean }>();
-  for (const row of [...(agentsResult.data ?? []), ...(adminsResult.data ?? [])]) {
-    if (!row?.id || !row.email) continue;
-    const email = String(row.email).toLowerCase();
-    const existing = peopleById.get(row.id);
-    peopleById.set(row.id, {
-      id: row.id,
-      email,
-      business_name: row.business_name ?? existing?.business_name ?? null,
-      is_admin: Boolean(row.is_admin || existing?.is_admin),
-    });
-  }
-  return [...peopleById.values()].sort((a, b) =>
-    a.is_admin === b.is_admin ? a.email.localeCompare(b.email) : a.is_admin ? -1 : 1,
-  );
+  const { data } = await db
+    .from('users')
+    .select('id, email, business_name')
+    .eq('is_admin', true)
+    .order('email', { ascending: true });
+  return data ?? [];
 }

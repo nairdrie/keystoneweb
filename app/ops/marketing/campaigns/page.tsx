@@ -1,4 +1,7 @@
 import { createAdminClient } from '@/lib/db/supabase-admin';
+import { redirect } from 'next/navigation';
+import { APP_URL } from '@/lib/env/domain';
+import { requireOpsAccess } from '@/lib/ops/access';
 import Link from 'next/link';
 import { STATUS_COLORS, STATUS_LABELS, CHANNEL_LABELS } from '@/lib/marketing/types';
 
@@ -15,6 +18,8 @@ export default async function OpsMarketingCampaignsPage({
 }: {
   searchParams: Promise<{ channel?: string; status?: string; page?: string }>;
 }) {
+  if (!(await requireOpsAccess())) redirect(APP_URL);
+
   const params = await searchParams;
   const channel = params.channel || '';
   const status = params.status || '';
