@@ -14,6 +14,7 @@ export async function GET() {
       .select('from_email, from_name, to_addrs, cc_addrs')
       .or(mailboxFilter(me))
       .is('trashed_at', null)
+      .neq('status', 'spam')
       .order('created_at', { ascending: false })
       .limit(400),
     db.from('leads').select('email, contact_name, business_name').not('email', 'is', null).order('created_at', { ascending: false }).limit(500),

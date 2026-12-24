@@ -26,8 +26,10 @@ function splitGroup(group: string): string[] {
   let depth = 0;
   let quoted = false;
   let part = '';
+  let escaped = false;
   for (const ch of group) {
-    if (ch === '"') quoted = !quoted;
+    if (ch === '"' && !escaped) quoted = !quoted;
+    escaped = quoted && ch === '\\' && !escaped;
     if (!quoted && ch === '(') depth++;
     if (!quoted && ch === ')') depth--;
     if (ch === ',' && !quoted && depth === 0) {
@@ -47,7 +49,7 @@ function parseCondition(raw: string): (row: Row) => boolean {
   }
   const dot = raw.indexOf('.');
   const column = raw.slice(0, dot);
-  const test = parseFilter(raw.slice(dot + 1).replace(/\."([\s\S]*)"$/, '.$1'));
+  const test = parseFilter(raw.slice(dot + 1).replace(/\."([\s\S]*)"$/, (_, text: string) => `.${text.replace(/\\([\s\S])/g, '$1')}`));
   return (row) => test(row[column]);
 }
 
@@ -85,7 +87,10 @@ function parseFilter(raw: string): (v: unknown) => boolean {
     }
     case 'ilike':
     case 'like': {
-      const re = new RegExp(`^${val.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/[%*]/g, '.*')}$`, op === 'ilike' ? 'i' : '');
+      // As in Postgres: % is anything, _ is one character, and a backslash makes either one literal.
+      const source = val.replace(/\\([\s\S])|[%*]|_|[.+?^${}()|[\]]/g, (ch, literal?: string) =>
+        literal ? literal.replace(/[^\w\s]/, '\\$&') : ch === '_' ? '.' : /[%*]/.test(ch) ? '.*' : `\\${ch}`);
+      const re = new RegExp(`^${source}$`, op === 'ilike' ? 'is' : 's');
       return (v) => re.test(s(v) ?? '');
     }
     default: return () => true;

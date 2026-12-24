@@ -39,6 +39,7 @@ const DEFAULTS: Record<string, () => Row> = {
     references_header: null, resend_email_id: null, status: 'open', priority: 'normal', notes: null, is_read: false, message_count: 1, last_snippet: null,
     last_message_at: new Date().toISOString(), last_inbound_at: new Date().toISOString(), trashed_at: null,
   }),
+  ops_mail_filters: () => ({ mailbox_user_id: null, created_by: null }),
   ops_email_drafts: () => ({ mode: 'new', parent_id: null, to_text: '', cc_text: '', bcc_text: '', subject: '', body_html: '', attachments: [] }),
 };
 
@@ -51,6 +52,7 @@ const UNIQUE: Record<string, string[][]> = {
   products: [['site_id', 'slug']],
   v2_sections: [['site_id', 'key']],
   api_tokens: [['token_hash']],
+  ops_mail_filters: [['mailbox_user_id', 'query']],
   printful_orders: [['order_id']],
   printful_product_links: [['site_id', 'sync_product_id']],
 };

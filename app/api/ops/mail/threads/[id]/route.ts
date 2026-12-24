@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { removeFiles } from '@/lib/ops/mail/attachments';
 import { displayBody, snippetOf } from '@/lib/ops/mail/html';
 import { MAIL_COLUMNS, readMessage, requireMailUser, type AdminDb } from '@/lib/ops/mail/identity';
 import { recoverMissingBody } from '@/lib/ops/mail/inbound';
+import { deleteThreads } from '@/lib/ops/mail/threads';
 import type { MailIdentity, MailRow } from '@/lib/ops/mail/types';
 
 type Params = { params: Promise<{ id: string }> };
@@ -105,24 +105,11 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
   if (!root) return NextResponse.json({ ok: true });
   if (!root.trashed_at) return NextResponse.json({ error: 'Move it to Trash first.' }, { status: 409 });
 
-  const { data } = await db.from('support_requests').select(MAIL_COLUMNS).eq('thread_id', root.id);
-  const messages = [root, ...((data ?? []) as unknown as MailRow[])];
-
-  // Replies first: if this stops halfway, what is left is still a conversation.
-  const replies = await db.from('support_requests').delete().eq('thread_id', root.id);
-  const first = replies.error ? replies : await db.from('support_requests').delete().eq('id', root.id);
-  if (first.error) return NextResponse.json({ error: "Couldn't delete it." }, { status: 500 });
-
-  // Someone else can hold a copy of the same received email, with the same files.
-  const unused: Array<string | null> = [];
-  for (const m of messages) {
-    if (!m.attachments?.length) continue;
-    if (m.direction === 'inbound' && m.resend_email_id) {
-      const { data: copies } = await db.from('support_requests').select('id').eq('resend_email_id', m.resend_email_id).limit(1);
-      if (copies?.length) continue;
-    }
-    unused.push(...m.attachments.map((a) => a.path));
+  try {
+    await deleteThreads(db, [root.id]);
+  } catch (err) {
+    console.error('[ops/mail/threads]', err);
+    return NextResponse.json({ error: "Couldn't delete it." }, { status: 500 });
   }
-  await removeFiles(db, unused);
   return NextResponse.json({ ok: true });
 }
