@@ -45,3 +45,6 @@ next-env.d.ts
 private/
 # v2 e2e screenshots
 .e2e-shots/
+
+# v1 -> v2 migration export (customer data, never commit)
+/v1-export/
