@@ -19,7 +19,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowDownUp, Building2, Filter, Flag, GripVertical, History, Plus, Search, Sparkles, Upload, UserRound, X } from 'lucide-react';
+import { ArrowDownUp, Building2, ChevronDown, Filter, Flag, GripVertical, History, Plus, Search, Sparkles, Upload, UserRound, X } from 'lucide-react';
 import {
   getOpsTicketPriorityMeta,
   getOpsTicketStatusMeta,
@@ -622,11 +622,11 @@ function TicketModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 py-10 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/70 px-3 py-4 backdrop-blur-sm sm:px-4 sm:py-10"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-3xl border border-white/10 bg-gray-950 p-6 shadow-[0_30px_120px_rgba(0,0,0,0.45)]"
+        className="my-auto w-full max-w-2xl rounded-3xl border border-white/10 bg-gray-950 p-4 shadow-[0_30px_120px_rgba(0,0,0,0.45)] sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -830,6 +830,7 @@ export default function KanbanBoard({
   const [sortMode, setSortMode] = useState<SortMode>('priority');
   const [priorityFilter, setPriorityFilter] = useState<OpsTicketPriority[]>([]);
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [clientFilter, setClientFilter] = useState<string>(CLIENT_FILTER_ALL);
   const [searchQuery, setSearchQuery] = useState('');
   const [countsByStatus, setCountsByStatus] = useState<StatusCounts>(statusCounts);
@@ -945,6 +946,9 @@ export default function KanbanBoard({
     assigneeFilter !== 'all' ||
     clientFilter !== CLIENT_FILTER_ALL ||
     normalizedSearchQuery.length > 0;
+  // Search stays visible on a phone, so only what the panel hides is counted.
+  const activeFilterCount =
+    priorityFilter.length + (assigneeFilter !== 'all' ? 1 : 0) + (clientFilter !== CLIENT_FILTER_ALL ? 1 : 0);
 
   function refreshServerState() {
     startTransition(() => router.refresh());
@@ -1499,11 +1503,11 @@ export default function KanbanBoard({
               A shared ticket board to track work across backlog, delivery, review, and resolution.
             </p>
           </div>
-          <div className="mx-4 flex items-center gap-3 self-start sm:mx-6 lg:mx-8">
+          <div className="mx-4 flex flex-wrap items-center gap-2 self-start sm:gap-3 sm:mx-6 lg:mx-8">
             <button
               type="button"
               onClick={() => setLogOpen(true)}
-              className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/[0.05]"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:px-4 sm:py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/[0.05]"
             >
               <History className="h-4 w-4" />
               Log
@@ -1512,7 +1516,7 @@ export default function KanbanBoard({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isImporting}
-              className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:px-4 sm:py-3 text-sm font-semibold text-white transition hover:border-white/20 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Upload className="h-4 w-4" />
               {isImporting ? 'Importing...' : 'Import CSV'}
@@ -1520,7 +1524,7 @@ export default function KanbanBoard({
             <button
               type="button"
               onClick={() => openNewTicket('todo')}
-              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-gray-950 transition hover:bg-emerald-400"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-2xl bg-emerald-500 px-3 py-2.5 sm:px-4 sm:py-3 text-sm font-semibold text-gray-950 transition hover:bg-emerald-400"
             >
               <Plus className="h-4 w-4" />
               New ticket
@@ -1585,7 +1589,28 @@ export default function KanbanBoard({
           </div>
         </div>
 
-        <div className="grid gap-3 px-4 sm:grid-cols-2 sm:px-6 xl:grid-cols-[auto_auto_auto_1fr_auto] lg:px-8">
+        {/* On a phone the filter boxes would push the board a whole screen down. */}
+        <div className="px-4 sm:hidden">
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((open) => !open)}
+            aria-expanded={filtersOpen}
+            aria-controls="kanban-filters"
+            className="flex w-full items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-gray-200"
+          >
+            <Filter className="h-4 w-4 text-gray-500" />
+            Sort &amp; filter
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-semibold text-emerald-200">{activeFilterCount}</span>
+            )}
+            <ChevronDown className={`ml-auto h-4 w-4 text-gray-500 transition-transform ${filtersOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+
+        <div
+          id="kanban-filters"
+          className={`${filtersOpen ? 'grid' : 'hidden'} gap-3 px-4 sm:grid sm:grid-cols-2 sm:px-6 xl:grid-cols-[auto_auto_auto_1fr_auto] lg:px-8`}
+        >
           <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-3">
             <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-[0.18em] text-gray-500">
               <ArrowDownUp className="h-3.5 w-3.5" />
@@ -1764,7 +1789,7 @@ export default function KanbanBoard({
         <div className="mx-4 rounded-3xl border border-white/8 bg-white/[0.03] p-4 text-sm text-gray-400 sm:mx-6 lg:mx-8">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-2 text-gray-200">
-              <Flag className="h-4 w-4 text-emerald-300" />
+              <Flag className="h-4 w-4 shrink-0 text-emerald-300" />
               Drag across columns to change status. Within a column, drag reorders tickets inside the active sort grouping.
             </span>
             <span className="text-gray-600">Open a card to edit title, description, assignee, priority, or status.</span>

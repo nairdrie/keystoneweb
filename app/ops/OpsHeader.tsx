@@ -68,7 +68,7 @@ export default function OpsHeader({
             </Link>
 
             {/* Desktop Nav */}
-            <nav className="hidden md:flex items-center gap-6 text-sm text-gray-400">
+            <nav className="hidden xl:flex items-center gap-5 text-sm text-gray-400">
               {navLinks.map((link) => (
                 <Link
                   key={link.href}
@@ -90,14 +90,15 @@ export default function OpsHeader({
 
           <div className="flex items-center gap-4">
             {userEmail && (
-              <span className="hidden sm:inline text-xs text-gray-500 font-mono">{userEmail}</span>
+              <span className="hidden max-w-[180px] truncate sm:inline text-xs text-gray-500 font-mono">{userEmail}</span>
             )}
 
             {/* Hamburger Button */}
             <button
               onClick={() => setIsOpen(!isOpen)}
-              className="md:hidden p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors"
+              className="xl:hidden p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors"
               aria-label="Toggle menu"
+              aria-expanded={isOpen}
             >
               {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -107,7 +108,7 @@ export default function OpsHeader({
 
       {/* Mobile Menu */}
       {isOpen && (
-        <div className="md:hidden border-t border-gray-800 bg-gray-900 px-4 py-4 space-y-1">
+        <div className="xl:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-gray-800 bg-gray-900 px-4 py-4 space-y-1">
           {navLinks.map((link) => (
             <Link
               key={link.href}

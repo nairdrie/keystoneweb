@@ -287,22 +287,22 @@ function KpiCard({
     warning: 'border-red-400/25 bg-red-400/[0.06]',
   }[tone];
   const content = (
-    <div className={`group h-full rounded-lg border p-5 transition-colors ${toneClass} ${href ? 'hover:border-gray-500' : ''}`}>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">{label}</p>
-          <p className="mt-2 text-3xl font-bold text-white">{typeof value === 'number' ? formatNumber(value) : value}</p>
+    <div className={`group h-full rounded-lg border p-4 transition-colors sm:p-5 ${toneClass} ${href ? 'hover:border-gray-500' : ''}`}>
+      <div className="flex items-start justify-between gap-2 sm:gap-4 xl:gap-2">
+        <div className="max-sm:min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 sm:text-xs sm:tracking-wider">{label}</p>
+          <p className="mt-1 text-2xl font-bold text-white sm:mt-2 sm:text-3xl">{typeof value === 'number' ? formatNumber(value) : value}</p>
         </div>
-        <div className="rounded-md border border-white/10 bg-white/[0.04] p-2 text-gray-300">
+        <div className="shrink-0 rounded-md border border-white/10 bg-white/[0.04] p-1.5 text-gray-300 sm:p-2 xl:hidden 2xl:block">
           {icon}
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {supporting && <p className="text-sm text-gray-400">{supporting}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2 sm:mt-4">
+        {supporting && <p className="text-xs text-gray-400 sm:text-sm">{supporting}</p>}
         <DeltaPill delta={delta} />
       </div>
       {href && (
-        <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-gray-500 transition-colors group-hover:text-gray-300">
+        <span className="mt-4 hidden items-center gap-1 text-xs font-medium text-gray-500 transition-colors sm:inline-flex group-hover:text-gray-300">
           Open <ExternalLink className="h-3 w-3" />
         </span>
       )}
@@ -345,13 +345,13 @@ function Controls({
       </div>
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-2" aria-label="Date range">
+          <div className="flex gap-1.5 sm:flex-wrap sm:gap-2" aria-label="Date range">
             {RANGE_OPTIONS.map((option) => (
               <button
                 key={option.value}
                 type="button"
                 onClick={() => onSetParam('range', option.value)}
-                className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
+                className={`grow whitespace-nowrap rounded-md border px-1 py-2 text-xs font-medium transition-colors sm:grow-0 sm:px-3 sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
                   rangePreset === option.value
                     ? 'border-white bg-white text-gray-950'
                     : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-500 hover:text-white'
@@ -385,13 +385,13 @@ function Controls({
           )}
         </div>
 
-        <div className="flex flex-wrap gap-2 lg:justify-end" aria-label="Chart grouping">
+        <div className="flex gap-1.5 sm:flex-wrap sm:gap-2 lg:justify-end" aria-label="Chart grouping">
           {GROUP_OPTIONS.map((option) => (
             <button
               key={option.value}
               type="button"
               onClick={() => onSetParam('group', option.value)}
-              className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
+              className={`grow whitespace-nowrap rounded-md border px-1 py-2 text-xs font-medium transition-colors sm:grow-0 sm:px-3 sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
                 bucketSize === option.value
                   ? 'border-sky-300 bg-sky-300 text-gray-950'
                   : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-500 hover:text-white'
@@ -403,7 +403,7 @@ function Controls({
           <button
             type="button"
             onClick={() => onSetParam('compare', compare ? null : '1')}
-            className={`rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
+            className={`grow whitespace-nowrap rounded-md border px-1 py-2 text-xs font-medium transition-colors sm:grow-0 sm:px-3 sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
               compare
                 ? 'border-emerald-300 bg-emerald-300 text-gray-950'
                 : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-500 hover:text-white'
@@ -415,9 +415,9 @@ function Controls({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_auto]">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-[1fr_auto_auto]">
         <form
-          className="relative"
+          className="relative col-span-2 md:col-span-1"
           onSubmit={(event) => {
             event.preventDefault();
             onSetSearch(draftSearch.trim());
@@ -441,7 +441,7 @@ function Controls({
         <select
           value={eventFilter}
           onChange={(event) => onSetParam('event', event.target.value)}
-          className="rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+          className="min-w-0 rounded-md border border-gray-700 bg-gray-950 px-2 py-2 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-sky-400/50 sm:px-3"
           aria-label="Event type filter"
         >
           {EVENT_FILTERS.map((option) => (
@@ -452,7 +452,7 @@ function Controls({
         <select
           value={siteStatus}
           onChange={(event) => onSetParam('siteStatus', event.target.value)}
-          className="rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+          className="min-w-0 rounded-md border border-gray-700 bg-gray-950 px-2 py-2 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-sky-400/50 sm:px-3"
           aria-label="Site status filter"
         >
           <option value="all">All site statuses</option>
@@ -479,7 +479,7 @@ function AttentionSection({
     stats.openSupport > 0
       ? {
           title: 'Open support queue',
-          body: `${stats.openSupport} open or in-progress conversation${stats.openSupport === 1 ? '' : 's'} need attention.`,
+          body: `${stats.openSupport} open or in-progress conversation${stats.openSupport === 1 ? ' needs' : 's need'} attention.`,
           badge: stats.urgentSupport > 0 ? `${stats.urgentSupport} high priority` : 'Needs Review',
           tone: 'attention' as const,
           href: `${pathFor(opsBasePath, '/support')}?status=open`,
@@ -489,7 +489,7 @@ function AttentionSection({
     stats.newLaunchRequests > 0
       ? {
           title: 'New launch requests',
-          body: `${stats.newLaunchRequests} request${stats.newLaunchRequests === 1 ? '' : 's'} are waiting for triage.`,
+          body: `${stats.newLaunchRequests} request${stats.newLaunchRequests === 1 ? ' is' : 's are'} waiting for triage.`,
           badge: 'Needs Review',
           tone: 'attention' as const,
           href: `${pathFor(opsBasePath, '/launch')}?status=new`,
@@ -509,7 +509,7 @@ function AttentionSection({
     stats.staleDraftSites > 0
       ? {
           title: 'Draft sites aging',
-          body: `${stats.staleDraftSites} draft site${stats.staleDraftSites === 1 ? '' : 's'} appear older than 30 days.`,
+          body: `${stats.staleDraftSites} draft site${stats.staleDraftSites === 1 ? ' appears' : 's appear'} older than 30 days.`,
           badge: 'Review',
           tone: 'attention' as const,
           href: undefined,
@@ -536,12 +536,12 @@ function AttentionSection({
 
   return (
     <section className="min-w-0 rounded-lg border border-gray-800 bg-gray-900 p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
+      <div className="mb-4 flex items-start justify-between gap-3 sm:items-center">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold text-white">Attention Needed</h2>
           <p className="mt-1 text-sm text-gray-400">Operational items that are most likely to need follow-up.</p>
         </div>
-        <span className="rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200">
+        <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-200">
           {items.length} active
         </span>
       </div>
@@ -556,7 +556,7 @@ function AttentionSection({
             <div className={`h-full rounded-lg border p-4 ${toneClass} ${item.href ? 'transition-colors hover:border-gray-500' : ''}`}>
               <div className="mb-3 flex items-center justify-between gap-2">
                 <Icon className="h-5 w-5 text-amber-300" />
-                <span className="rounded-full bg-gray-950/60 px-2 py-0.5 text-xs font-semibold text-gray-200">{item.badge}</span>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-gray-950/60 px-2 py-0.5 text-xs font-semibold text-gray-200">{item.badge}</span>
               </div>
               <h3 className="text-sm font-semibold text-white">{item.title}</h3>
               <p className="mt-1 text-sm text-gray-400">{item.body}</p>
@@ -566,7 +566,7 @@ function AttentionSection({
         })}
       </div>
       {(supportItems.length > 0 || launchItems.length > 0) && (
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {supportItems.length > 0 && (
             <CompactQueue
               title="Open support queue"
@@ -597,7 +597,7 @@ function AttentionSection({
 
 function CompactQueue({ title, items }: { title: string; items: Array<{ key: string; title: string; meta: string; href?: string }> }) {
   return (
-    <div className="rounded-lg border border-gray-800 bg-gray-950/40 p-3">
+    <div className="min-w-0 rounded-lg border border-gray-800 bg-gray-950/40 p-3">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">{title}</p>
       <div className="space-y-2">
         {items.map((item) => {
@@ -648,14 +648,14 @@ function ChartCard({
 
   return (
     <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold text-white">{title}</h2>
           <p className="mt-1 text-sm text-gray-400">{description}</p>
         </div>
-        <div className="text-right">
-          <p className="text-2xl font-bold text-white">{formatNumber(total)}</p>
-          <p className="text-xs text-gray-500">total in period</p>
+        <div className="shrink-0 text-right">
+          <p className="text-2xl font-bold leading-none text-white sm:leading-8">{formatNumber(total)}</p>
+          <p className="mt-1 whitespace-nowrap text-xs text-gray-500 sm:mt-0">total in period</p>
         </div>
       </div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -865,8 +865,8 @@ function OperationalLists({
   }, [events, sites]);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
-      <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <section className="min-w-0 rounded-lg border border-gray-800 bg-gray-900 p-5">
         <h2 className="text-base font-semibold text-white">Top Active Sites</h2>
         <p className="mt-1 text-sm text-gray-400">Sites with the most tracked activity in the selected period.</p>
         <div className="mt-4 space-y-3">
@@ -878,7 +878,7 @@ function OperationalLists({
                 <p className="truncate text-sm font-medium text-gray-200">{safeSiteName(site?.site_slug)}</p>
                 <p className="text-xs text-gray-500">{site?.is_published ? 'Published' : 'Draft'}</p>
               </div>
-              <span className="rounded-full bg-gray-800 px-2 py-1 text-xs font-semibold text-gray-300">{count} events</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-gray-800 px-2 py-1 text-xs font-semibold text-gray-300">{count} events</span>
             </div>
           ))}
         </div>
@@ -896,7 +896,7 @@ function OperationalLists({
                 <p className="truncate text-sm font-medium text-gray-200">{safeSiteName(site.site_slug)}</p>
                 <p className="text-xs text-gray-500">{site.created_at ? relativeTime(site.created_at) : 'Unknown creation date'}</p>
               </div>
-              <span className={`rounded-full px-2 py-1 text-xs font-semibold ${site.is_published ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-300'}`}>
+              <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-1 text-xs font-semibold ${site.is_published ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-300'}`}>
                 {site.is_published ? 'Published' : 'Draft'}
               </span>
             </div>
@@ -1020,7 +1020,7 @@ export default function OpsOverviewDashboard({
         onSetSearch={setSearch}
       />
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-7">
+      <section className="grid grid-cols-2 gap-3 max-sm:[&>:last-child]:col-span-2 sm:gap-4 xl:grid-cols-7">
         <KpiCard
           label="Total Users"
           value={stats.totalUsers}

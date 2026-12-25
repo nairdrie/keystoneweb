@@ -77,18 +77,18 @@ export default function NewClientButton() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
+        className="whitespace-nowrap rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
       >
         + New Client
       </button>
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/70 p-4"
           onClick={() => !submitting && (setOpen(false), reset())}
         >
           <div
-            className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-6 shadow-xl"
+            className="my-auto w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-4 sm:p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-lg font-semibold text-white">New launch client</h2>

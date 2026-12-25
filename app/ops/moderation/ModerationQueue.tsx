@@ -202,7 +202,7 @@ export default function ModerationQueue({
         </a>
       </div>
       <div className="overflow-x-auto rounded-lg border border-gray-700">
-        <table className="w-full text-sm">
+        <table className="w-full min-w-[900px] text-sm">
           <thead>
             <tr className="border-b border-gray-700 bg-gray-800/70 text-left text-xs text-gray-400 uppercase tracking-wide">
               <th className="px-4 py-3">Severity</th>

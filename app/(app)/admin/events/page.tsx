@@ -141,7 +141,7 @@ function EventFormModal({ siteId, event, onSave, onClose }: EventFormProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 flex-shrink-0">
           <h2 className="text-sm font-bold text-slate-900">{isEdit ? 'Edit Event' : 'Add Event'}</h2>
@@ -409,11 +409,11 @@ export default function AdminEventsPage() {
   const today = new Date().toISOString().split('T')[0];
 
   return (
-    <div className="max-w-3xl mx-auto p-6 space-y-5">
+    <div className="max-w-3xl mx-auto px-4 py-6 space-y-5 sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <h2 className="text-base font-bold text-slate-900">Events</h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Sort order toggle */}
           <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-lg border border-slate-200">
             <button
@@ -440,7 +440,7 @@ export default function AdminEventsPage() {
 
           <button
             onClick={() => setShowPast(p => !p)}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors border ${
+            className={`whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-colors border ${
               showPast
                 ? 'bg-slate-800 text-white border-slate-800'
                 : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
@@ -450,7 +450,7 @@ export default function AdminEventsPage() {
           </button>
           <button
             onClick={() => { setEditingEvent(null); setShowModal(true); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-700 text-white text-xs font-bold rounded-lg transition-colors"
+            className="flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 bg-slate-900 hover:bg-slate-700 text-white text-xs font-bold rounded-lg transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Event

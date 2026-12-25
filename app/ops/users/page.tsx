@@ -141,7 +141,7 @@ export default async function OpsUsersPage({
           name="search"
           defaultValue={search}
           placeholder="Search by email…"
-          className="rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-gray-500"
+          className="min-w-0 flex-1 basis-full rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-gray-500 sm:flex-none sm:basis-auto"
         />
         <select
           name="plan"
@@ -163,7 +163,7 @@ export default async function OpsUsersPage({
 
       {/* Table */}
       <div className="overflow-x-auto rounded-lg border border-gray-800">
-        <table className="w-full text-sm">
+        <table className="w-full min-w-[760px] text-sm">
           <thead className="bg-gray-900 text-xs text-gray-400 uppercase tracking-wider">
             <tr>
               <th className="px-4 py-3 text-left">Email</th>

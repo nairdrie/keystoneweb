@@ -180,7 +180,7 @@ export default function ChatSupportAdminPage() {
   return (
     <div className="max-w-4xl mx-auto py-6 px-4 space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <MessageCircle className="w-5 h-5" />
@@ -193,7 +193,7 @@ export default function ChatSupportAdminPage() {
         <button
           onClick={saveSettings}
           disabled={saving || !dirty}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           style={{ backgroundColor: dirty ? accentColor : '#94a3b8' }}
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : saved ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}

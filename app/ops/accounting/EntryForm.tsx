@@ -115,7 +115,7 @@ export default function EntryForm({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-gray-700 bg-gray-900 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-lg rounded-xl border border-gray-700 bg-gray-900 shadow-2xl max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-gray-800 px-6 py-4">
           <h3 className="text-lg font-semibold text-white">Add Entry</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-white text-xl">&times;</button>

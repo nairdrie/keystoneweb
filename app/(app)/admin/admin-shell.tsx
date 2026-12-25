@@ -779,7 +779,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                       style={{ backgroundColor: 'var(--brand-primary, #dc2626)' }}
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">View Live</span>
+                      <span className="whitespace-nowrap">View Live</span>
                     </a>
                   )}
                 </>

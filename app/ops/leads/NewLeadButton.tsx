@@ -206,8 +206,8 @@ export default function NewLeadButton({ opsBasePath = '' }: { opsBasePath?: stri
 
       {open &&
         createPortal(
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 overflow-y-auto py-8">
-            <div className="w-full max-w-lg rounded-lg border border-gray-700 bg-gray-900 shadow-2xl">
+          <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/60 px-4 overflow-y-auto overscroll-contain py-4 sm:py-8">
+            <div className="my-auto w-full max-w-lg rounded-lg border border-gray-700 bg-gray-900 shadow-2xl">
               <div className="flex items-center justify-between border-b border-gray-800 px-5 py-4">
                 <h3 className="text-sm font-semibold text-white">New lead</h3>
                 <button

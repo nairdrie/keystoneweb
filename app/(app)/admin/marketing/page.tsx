@@ -48,7 +48,7 @@ export default function MarketingOverviewPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
         <div>
           <h1 className="text-2xl font-black text-slate-900">Marketing</h1>
           <p className="text-sm text-slate-500 mt-1">
@@ -57,7 +57,7 @@ export default function MarketingOverviewPage() {
         </div>
         <Link
           href={`/admin/marketing/campaigns/new?siteId=${siteId}`}
-          className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors"
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors"
         >
           <Plus className="w-4 h-4" /> New campaign
         </Link>
@@ -131,8 +131,8 @@ function CampaignSection({ title, campaigns, siteId }: { title: string; campaign
   return (
     <div>
       <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600 mb-3">{title}</h2>
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+        <table className="w-full min-w-[620px] text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
             <tr>
               <th className="px-4 py-2.5 text-left">Name</th>

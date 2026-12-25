@@ -285,11 +285,11 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
     ) : null;
 
     return (
-        <section className="py-12 px-4">
+        <section className="py-6 sm:py-12 sm:px-4">
             <div className="max-w-2xl mx-auto">
                 <div className="bg-white border-2 border-blue-200 rounded-2xl shadow-sm overflow-hidden">
-                    <div className="bg-blue-50 px-6 py-4 border-b border-blue-200">
-                        <div className="flex items-start justify-between gap-4">
+                    <div className="bg-blue-50 px-4 py-4 sm:px-6 border-b border-blue-200">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                             <div>
                                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                                     <Package className="w-5 h-5 text-blue-600" />
@@ -297,7 +297,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                                 </h3>
                                 <p className="text-sm text-slate-500 mt-1">{totalProducts} product{totalProducts !== 1 ? 's' : ''}</p>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
                                 {selectedIds.size > 0 && (
                                     <button
                                         onClick={() => setShowBulkEdit(true)}
@@ -333,7 +333,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                                     {showDraftModal && draftCount > 0 && (
                                         <>
                                             <div className="fixed inset-0 z-40" onClick={() => setShowDraftModal(false)} />
-                                            <div className="absolute top-full right-0 mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-56">
+                                            <div className="absolute top-full left-0 sm:left-auto sm:right-0 mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-lg p-3 w-56">
                                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Not yet live</p>
                                                 <div className="space-y-1.5">
                                                     {products.filter(p => p.status === 'draft').map(p => (
@@ -419,7 +419,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                         </div>
                     </div>
 
-                    <div className="p-6 space-y-3">
+                    <div className="p-3 space-y-3 sm:p-6">
                         {paginationBar}
 
                         {products.length === 0 && !searchQuery && !filterCategory && !filterStatus && (
@@ -431,7 +431,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                         )}
 
                         {products.map(product => (
-                            <div key={product.id} className={`flex items-center gap-3 p-3 rounded-lg border ${selectedIds.has(product.id) ? 'border-blue-400 bg-blue-50/40' : product.status === 'draft' ? 'border-amber-200 bg-amber-50/40' : product.is_active ? 'border-slate-200' : 'border-slate-100 bg-slate-50 opacity-60'}`}>
+                            <div key={product.id} className={`flex flex-wrap items-center gap-3 p-3 rounded-lg border sm:flex-nowrap ${selectedIds.has(product.id) ? 'border-blue-400 bg-blue-50/40' : product.status === 'draft' ? 'border-amber-200 bg-amber-50/40' : product.is_active ? 'border-slate-200' : 'border-slate-100 bg-slate-50 opacity-60'}`}>
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -501,6 +501,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                                         </div>
                                     )}
                                 </div>
+                                <div className="flex w-full items-center justify-end gap-3 sm:contents">
                                 <button
                                     onClick={() => handleToggleFeatured(product)}
                                     title={product.is_featured ? 'Unfeature product' : 'Mark as featured'}
@@ -531,6 +532,7 @@ export function ProductManager({ siteId, palette }: { siteId: string; palette: R
                                 <button onClick={() => handleDelete(product.id)} className="p-1 hover:bg-red-50 rounded text-red-400 hover:text-red-600 shrink-0">
                                     <Trash2 className="w-4 h-4" />
                                 </button>
+                                </div>
                             </div>
                         ))}
 

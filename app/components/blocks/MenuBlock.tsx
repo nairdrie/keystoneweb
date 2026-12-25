@@ -1796,26 +1796,26 @@ export function MenuManager({ siteId, palette }: { siteId: string; palette: Reco
       )}
 
       {/* Header actions */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-slate-500">{items.length} item{items.length !== 1 ? 's' : ''} across {menuSections.length} menu{menuSections.length !== 1 ? 's' : ''}</p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <button
             onClick={() => { setShowAddMenu(true); setShowAdd(false); setNewMenuName(''); setError(''); }}
-            className="flex items-center gap-1.5 px-4 py-2 border border-blue-200 bg-blue-50 text-blue-700 text-sm font-bold rounded-lg transition-colors hover:bg-blue-100"
+            className="flex items-center gap-1.5 whitespace-nowrap px-3 py-2 sm:px-4 border border-blue-200 bg-blue-50 text-blue-700 text-sm font-bold rounded-lg transition-colors hover:bg-blue-100"
           >
             <Plus className="w-4 h-4" />
             Add Menu
           </button>
           <button
             onClick={() => setShowIconManager(!showIconManager)}
-            className="flex items-center gap-1.5 px-4 py-2 border border-emerald-200 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-lg transition-colors hover:bg-emerald-100"
+            className="flex items-center gap-1.5 whitespace-nowrap px-3 py-2 sm:px-4 border border-emerald-200 bg-emerald-50 text-emerald-700 text-sm font-bold rounded-lg transition-colors hover:bg-emerald-100"
           >
             <Leaf className="w-4 h-4" />
             Menu Icons
           </button>
           <button
             onClick={() => { setShowAdd(true); setShowAddMenu(false); setAddForm(EMPTY_FORM); setError(''); }}
-            className="flex items-center gap-1.5 px-4 py-2 text-white text-sm font-bold rounded-lg transition-colors hover:opacity-90"
+            className="flex items-center gap-1.5 whitespace-nowrap px-3 py-2 sm:px-4 text-white text-sm font-bold rounded-lg transition-colors hover:opacity-90"
             style={{ backgroundColor: pSecondary }}
           >
             <Plus className="w-4 h-4" />

@@ -148,7 +148,7 @@ export default function TransactionList({
 
       {/* Table */}
       <div className="overflow-x-auto rounded-lg border border-gray-800">
-        <table className="w-full text-sm">
+        <table className="w-full min-w-[820px] text-sm">
           <thead>
             <tr className="border-b border-gray-800 bg-gray-900/50">
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>

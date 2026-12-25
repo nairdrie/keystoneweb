@@ -6,6 +6,7 @@ import {
   ArrowRight,
   BarChart3,
   CheckCircle2,
+  ChevronRight,
   Circle,
   FileImage,
   Link2,
@@ -159,20 +160,21 @@ function StatusRail({
   return (
     <Link
       href={href}
-      className="flex min-w-0 items-center gap-3 border-slate-200 px-4 py-3 text-sm transition-colors hover:bg-slate-50 sm:border-r"
+      className="flex min-w-0 items-center gap-3 bg-white px-3 py-2.5 text-sm transition-colors hover:bg-slate-50 sm:px-4 sm:py-3"
     >
-      <Icon className="h-4 w-4 shrink-0 text-slate-500" />
+      <Icon className="hidden h-4 w-4 shrink-0 text-slate-500 sm:block" />
       <div className="min-w-0 flex-1">
         {loading ? (
           <div className="space-y-2">
-            <Skeleton className="h-3 w-32" />
-            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-24 max-w-full sm:w-32" />
+            <Skeleton className="h-3 w-32 max-w-full sm:w-40" />
           </div>
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
               <span className="whitespace-nowrap text-xs font-bold text-slate-700">{label}</span>
-              <span className="whitespace-nowrap text-xs font-bold text-red-600">{action}</span>
+              <span className="hidden whitespace-nowrap text-xs font-bold text-red-600 sm:inline">{action}</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-red-600 sm:hidden" aria-hidden />
             </div>
             <p className={`mt-0.5 truncate text-xs ${muted ? 'text-slate-400' : 'text-slate-700'}`}>{value}</p>
           </>
@@ -211,15 +213,15 @@ function SnapshotTile({
   return (
     <Link
       href={href}
-      className="group min-h-[154px] rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 hover:bg-slate-50"
+      className="group min-w-0 rounded-lg border border-slate-200 bg-white p-3 sm:min-h-[154px] sm:p-4 transition-colors hover:border-slate-300 hover:bg-slate-50"
     >
       <div className="flex items-start justify-between gap-3">
-        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${toneClass}`}>
+        <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg sm:h-9 sm:w-9 ${toneClass}`}>
           <Icon className="h-4 w-4" />
         </div>
         <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition-colors group-hover:text-slate-500" />
       </div>
-      <p className="mt-4 text-xs font-bold uppercase tracking-wide text-slate-500">{title}</p>
+      <p className="mt-3 text-xs font-bold uppercase sm:mt-4 tracking-wide text-slate-500">{title}</p>
       {loading ? (
         <div className="mt-2 space-y-3">
           <Skeleton className="h-8 w-20" />
@@ -456,9 +458,10 @@ export default function AdminHomePage() {
       : 'Publish your site to begin tracking visitors.';
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-5 sm:px-6">
-      <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_1.2fr_1.25fr_1fr]">
+    <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-5 sm:gap-5 sm:px-6">
+      <section className="shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+        {/* The gaps draw the dividers, so they stay right in every column count. */}
+        <div className="grid grid-cols-2 gap-px bg-slate-200 lg:grid-cols-[1fr_1.2fr_1.25fr_1fr]">
           <StatusRail
             icon={Sparkles}
             label="Current plan"
@@ -494,9 +497,9 @@ export default function AdminHomePage() {
         </div>
       </section>
 
-      <h2 className="text-xl font-black text-slate-900 sm:text-2xl">{welcomeText}</h2>
+      <h2 className="order-first text-xl font-black text-slate-900 sm:order-none sm:text-2xl">{welcomeText}</h2>
 
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <SnapshotTile
           icon={BarChart3}
           title="Traffic"

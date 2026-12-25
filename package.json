@@ -20,6 +20,7 @@
     "test:v2": "tsx scripts/verify-v2-engine.ts && tsx scripts/verify-v2-flow.ts && tsx scripts/verify-v2-membership.ts && tsx scripts/verify-printful.ts && node scripts/build-ks-text-editor.mjs --check",
     "build:ks-text-editor": "node scripts/build-ks-text-editor.mjs",
     "test:v2:e2e": "tsx scripts/e2e-v2-editor.ts",
+    "test:phone-pages": "tsx scripts/e2e-phone-pages.ts",
     "test:v2:e2e:phone": "tsx scripts/e2e-v2-editor-phone.ts",
     "test:v2:e2e:oauth": "tsx scripts/e2e-mcp-oauth.ts"
   },

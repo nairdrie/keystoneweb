@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSiteAccess, siteAccessErrorResponse } from '@/lib/auth/site-access';
 import { hasPaidAccess } from '@/lib/subscription/access';
+import { AI_ONBOARDING_TEMPLATE_ID } from '@/lib/templates/ai-template';
+import { ENGINE_V2 } from '@/lib/v2/types';
 
 const HEALTH_FRESH_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,6 +56,54 @@ function getHealthResults(value: unknown): HealthDiagnostic[] {
   return Array.isArray(value) ? value as HealthDiagnostic[] : [];
 }
 
+type SiteDb = Awaited<ReturnType<typeof requireSiteAccess>>['supabase'];
+
+function hasBlocks(designData: unknown) {
+  const data = (designData ?? {}) as { blocks?: unknown; __blocks?: unknown };
+  return [data.blocks, data.__blocks].some(blocks => Array.isArray(blocks) && blocks.length > 0);
+}
+
+/**
+ * Sites built by AI never go through the editor's "save draft", so look at
+ * whether the site has content instead: section layouts for agent-built (MCP)
+ * sites, page blocks for sites made by AI onboarding.
+ */
+async function findAiBuild(
+  supabase: SiteDb,
+  siteId: string,
+  site: { engine?: string | null; selected_template_id?: string | null },
+): Promise<{ status: string } | null> {
+  if (site.engine === ENGINE_V2) {
+    const [layouts, activity] = await Promise.all([
+      supabase.from('v2_page_layouts').select('instances').eq('site_id', siteId),
+      supabase
+        .from('v2_activity')
+        .select('actor_type, created_at')
+        .eq('site_id', siteId)
+        .not('action', 'in', '(create_site,publish)')
+        .order('created_at', { ascending: false })
+        .limit(1),
+    ]);
+    const built = (layouts.data ?? []).some(row => Array.isArray(row.instances) && row.instances.length > 0);
+    if (!built) return null;
+    const last = activity.data?.[0];
+    const lastAt = parseDate(last?.created_at);
+    if (!last || !lastAt) return { status: 'Built with AI' };
+    return {
+      status: last.actor_type === 'owner'
+        ? `Edited ${formatDate(lastAt)}`
+        : `Built with AI, updated ${formatDate(lastAt)}`,
+    };
+  }
+
+  if (site.selected_template_id === AI_ONBOARDING_TEMPLATE_ID) {
+    const { data: pages } = await supabase.from('pages').select('design_data').eq('site_id', siteId);
+    return (pages ?? []).some(page => hasBlocks(page.design_data)) ? { status: 'Built with AI' } : null;
+  }
+
+  return null;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const siteId = request.nextUrl.searchParams.get('siteId');
@@ -77,7 +127,7 @@ export async function GET(request: NextRequest) {
     ] = await Promise.all([
       supabase
         .from('sites')
-        .select('id, is_published, published_domain, custom_domain, pending_custom_domain, updated_at, created_at')
+        .select('id, engine, selected_template_id, is_published, published_domain, custom_domain, pending_custom_domain, updated_at, created_at')
         .eq('id', safeSiteId)
         .single(),
       supabase
@@ -120,6 +170,8 @@ export async function GET(request: NextRequest) {
     const subscription = subscriptionResult.data ?? null;
     const latestHealthRun = healthRunResult.error ? null : healthRunResult.data?.[0] ?? null;
 
+    const aiBuild = latestSave ? null : await findAiBuild(supabase, safeSiteId, site);
+
     const now = new Date();
     const freshAfter = new Date(now.getTime() - HEALTH_FRESH_DAYS * DAY_MS);
     const latestSaveAt = parseDate(latestSave?.created_at);
@@ -159,10 +211,13 @@ export async function GET(request: NextRequest) {
       {
         id: 'edit-site',
         title: 'Edit your site',
-        complete: Boolean(latestSaveAt),
-        status: latestSaveAt ? `Draft saved ${formatDate(latestSaveAt)}` : 'Open the editor and save a draft',
-        href: `/editor?siteId=${encodeURIComponent(safeSiteId)}`,
-        action: latestSaveAt ? 'Edit' : 'Start',
+        complete: Boolean(latestSaveAt || aiBuild),
+        status: latestSaveAt
+          ? `Draft saved ${formatDate(latestSaveAt)}`
+          : aiBuild?.status ?? 'Open the editor and save a draft',
+        // /design opens the right editor for the site; /editor is the classic one only.
+        href: `/design?siteId=${encodeURIComponent(safeSiteId)}`,
+        action: latestSaveAt || aiBuild ? 'Edit' : 'Start',
       },
       {
         id: 'upgrade-plan',

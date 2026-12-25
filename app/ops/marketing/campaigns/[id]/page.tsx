@@ -103,18 +103,18 @@ export default function CampaignDetailPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-8">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
           <Link href="/marketing/campaigns" className="text-sm text-gray-500 hover:text-gray-300 mb-2 inline-block">
             &larr; All Campaigns
           </Link>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3">
+          <h1 className="text-2xl font-bold text-white flex flex-wrap items-center gap-x-3 gap-y-2">
             {campaign.name}
             {campaign.ai_generated && (
-              <span className="text-xs text-violet-400 bg-violet-400/10 px-2 py-0.5 rounded">AI Generated</span>
+              <span className="whitespace-nowrap text-xs text-violet-400 bg-violet-400/10 px-2 py-0.5 rounded">AI Generated</span>
             )}
           </h1>
-          <div className="mt-2 flex items-center gap-3 text-sm text-gray-500">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
             <span>{CHANNEL_LABELS[campaign.channel as keyof typeof CHANNEL_LABELS]}</span>
             <span>&middot;</span>
             <span>{CAMPAIGN_TYPE_LABELS[campaign.campaign_type as keyof typeof CAMPAIGN_TYPE_LABELS]}</span>
@@ -125,7 +125,7 @@ export default function CampaignDetailPage() {
           </div>
         </div>
 
-        <div className="flex gap-2 shrink-0">
+        <div className="flex flex-wrap gap-2 sm:shrink-0">
           {canApprove && (
             <button
               onClick={handleApprove}

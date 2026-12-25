@@ -78,7 +78,50 @@ export default function AdminSidebar({
   // The profile is anchored at `right: 12px`. With avatar w-8 (32px) inside a 56px rail, that
   // resolves to left:12px = centered. When the rail grows to its measured expanded width the
   // profile slides right with the panel's right edge.
-  function renderHeader(showLabels: boolean, isMobile: boolean) {
+  // The drawer is never wide enough for the logo, switcher, avatar and close
+  // button on one line, so the switcher gets a full-width row of its own.
+  function renderMobileHeader() {
+    return (
+      <div className="shrink-0 border-b border-slate-100 px-3 pb-3 pt-[env(safe-area-inset-top)]">
+        <div className="flex h-14 items-center gap-2">
+          <Link href="/" aria-label="Keystone home" className="mr-auto shrink-0">
+            <KeystoneLogo href={undefined} size="md" showText={false} />
+          </Link>
+          <ProfileDropdown
+            showSwitcher={false}
+            onOpenChange={setProfileOpen}
+            buttonClassName="w-9 h-9 flex items-center justify-center bg-slate-200 text-slate-500 rounded-full flex-shrink-0 overflow-hidden"
+          />
+          <button
+            onClick={onMobileClose}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            aria-label="Close menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+          <Link
+            href={`/design${currentSiteId ? `?siteId=${currentSiteId}` : ''}`}
+            onClick={() => { setProfileOpen(false); onMobileClose(); }}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-lg text-sm font-bold text-slate-500 hover:text-slate-800"
+          >
+            <Paintbrush className="h-4 w-4" />
+            Design
+          </Link>
+          <span
+            aria-current="page"
+            className="flex h-9 select-none items-center justify-center gap-1.5 rounded-lg bg-white text-sm font-bold text-slate-800 shadow-sm"
+          >
+            <LayoutDashboard className="h-4 w-4" />
+            Admin
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  function renderHeader(showLabels: boolean) {
     return (
       <div className="relative h-12 shrink-0 border-b border-slate-100">
         {/* Logo + Design/Admin switcher — only visible when expanded */}
@@ -115,16 +158,6 @@ export default function AdminSidebar({
           />
         </div>
 
-        {/* Mobile-only close button stays near the right */}
-        {isMobile && (
-          <button
-            onClick={onMobileClose}
-            className="absolute top-1/2 -translate-y-1/2 right-12 p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
-            aria-label="Close menu"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
       </div>
     );
   }
@@ -152,7 +185,9 @@ export default function AdminSidebar({
     </div>
   );
 
-  function renderTabsAndBottom(showLabels: boolean) {
+  function renderTabsAndBottom(showLabels: boolean, isMobile: boolean) {
+    // Finger-sized rows in the drawer; the desktop rail keeps its density.
+    const rowSize = isMobile ? 'py-2.5 text-sm' : 'py-2 text-xs';
     return (
       <>
         <nav className="flex-1 overflow-y-auto overflow-x-hidden py-2 px-2 space-y-0.5">
@@ -165,7 +200,7 @@ export default function AdminSidebar({
                 key={tab.id}
                 onClick={() => handleTabClick(tab.path)}
                 title={showLabels ? undefined : tab.label}
-                className={`group relative w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-xs font-bold transition-colors ${
+                className={`group relative w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} ${rowSize} rounded-lg font-bold transition-colors ${
                   isActive
                     ? 'bg-red-50 text-red-700'
                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
@@ -199,11 +234,11 @@ export default function AdminSidebar({
           })}
         </nav>
 
-        <div className="flex-none border-t border-slate-100 p-2 space-y-0.5">
+        <div className={`flex-none border-t border-slate-100 p-2 space-y-0.5 ${isMobile ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]' : ''}`}>
           <button
             onClick={() => { onToggleShowAllFeatures(); }}
             title={showLabels ? undefined : (showAllFeatures ? 'Showing all features' : 'Showing active only')}
-            className={`w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-xs font-bold transition-colors ${
+            className={`w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} ${rowSize} rounded-lg font-bold transition-colors ${
               showAllFeatures
                 ? 'text-slate-700 hover:bg-slate-100'
                 : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
@@ -219,7 +254,7 @@ export default function AdminSidebar({
           <button
             onClick={() => { onOpenWalkthrough(); onMobileClose(); }}
             title={showLabels ? undefined : 'Show walkthrough'}
-            className={`w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-xs font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors`}
+            className={`w-full flex items-center ${showLabels ? 'gap-2.5 px-2.5' : 'justify-center px-0'} ${rowSize} rounded-lg font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors`}
           >
             <HelpCircle className="w-4 h-4 shrink-0" />
             {showLabels && <span className="truncate text-left">Help</span>}
@@ -232,8 +267,8 @@ export default function AdminSidebar({
   function renderBody(showLabels: boolean, isMobile: boolean) {
     return (
       <div className="h-full flex flex-col">
-        {renderHeader(showLabels, isMobile)}
-        {renderTabsAndBottom(showLabels)}
+        {isMobile ? renderMobileHeader() : renderHeader(showLabels)}
+        {renderTabsAndBottom(showLabels, isMobile)}
       </div>
     );
   }
@@ -275,8 +310,8 @@ export default function AdminSidebar({
         <aside
           role="dialog"
           aria-label="Admin navigation"
-          className={`absolute inset-y-0 left-0 w-72 max-w-[85%] bg-white shadow-2xl flex flex-col transition-transform duration-200 ease-out ${
-            mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          className={`absolute inset-y-0 left-0 w-72 max-w-[85%] bg-white flex flex-col transition-transform duration-200 ease-out ${
+            mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
           }`}
         >
           {renderBody(true, true)}

@@ -234,7 +234,7 @@ export default async function DiscoverPage({
             review volume — call the most established first, then promote.
           </p>
         </div>
-        <div className="text-right">
+        <div className="flex items-baseline gap-2 sm:block sm:text-right">
           <p className="text-2xl font-bold text-white">{todayCount.count ?? 0}</p>
           <p className="text-[11px] uppercase tracking-wider text-gray-500">discovered last 24h</p>
         </div>
@@ -254,7 +254,7 @@ export default async function DiscoverPage({
             label={label}
           />
         ))}
-        <div className="ml-auto">
+        <div className="sm:ml-auto">
           <NicheFilter current={nicheFilter} options={nicheOptions} />
         </div>
       </div>
