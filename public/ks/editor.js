@@ -37,12 +37,24 @@
     window.parent.postMessage(msg, target);
   }
 
+  // ── Touch ────────────────────────────────────────────────────────────────
+  // A tap fires mouseover before click. Controls shown on hover would appear
+  // under the finger and take that same tap (a "Remove" chip deleting what the
+  // owner only meant to touch), so with touch they come up after the tap instead.
+  var touch = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+  function notePointer(e) { touch = e.pointerType !== 'mouse'; }
+  document.addEventListener('pointerdown', notePointer, true);
+  document.addEventListener('pointermove', notePointer, { capture: true, passive: true });
+  // The second tap of a double-tap must not land on a control that just appeared.
+  var shownAt = 0;
+  function tooSoon() { return touch && Date.now() - shownAt < 400; }
+
   var style = document.createElement('style');
   style.textContent = [
     '[data-ks-f]{cursor:pointer;transition:outline-color .12s}',
-    '[data-ks-f]:hover{outline:2px solid rgba(37,99,235,.9)!important;outline-offset:3px}',
+    '@media(hover:hover){[data-ks-f]:hover{outline:2px solid rgba(37,99,235,.9)!important;outline-offset:3px}}',
     '[data-ks-t="text"]:hover,[data-ks-t="richtext"]:hover{cursor:text}',
-    '[data-ks-g]:hover{outline:2px dashed rgba(124,58,237,.9)!important;outline-offset:3px;cursor:pointer}',
+    '@media(hover:hover){[data-ks-g]:hover{outline:2px dashed rgba(124,58,237,.9)!important;outline-offset:3px;cursor:pointer}}',
     '[data-ks-editing]{outline:2px solid #2563eb!important;outline-offset:3px;cursor:text!important;background:rgba(37,99,235,.06)}',
     '[data-ks-instance][data-ks-hidden]>*{opacity:.35!important}',
     '[data-ks-c]>[data-ks-sample]{opacity:.5;outline:1px dashed #94a3b8;outline-offset:2px}',
@@ -368,7 +380,7 @@
     bar.style.left = Math.max(4, Math.min(window.innerWidth - bar.offsetWidth - 4, r.right - bar.offsetWidth)) + 'px';
   }
 
-  document.addEventListener('mouseover', function (e) {
+  function overItem(e) {
     if (editing) return;
     if (e.target.closest && e.target.closest('#ks-item-bar')) { clearTimeout(hideTimer); return; }
     var item = e.target.closest ? e.target.closest('[data-ks-l] > [data-ks-i], [data-ks-l] > [data-ks-ghost]') : null;
@@ -377,7 +389,8 @@
       clearTimeout(hideTimer);
       hideTimer = setTimeout(function () { bar.style.display = 'none'; barItem = null; }, 400);
     }
-  });
+  }
+  document.addEventListener('mouseover', function (e) { if (!touch) overItem(e); });
   window.addEventListener('scroll', function () { if (barItem) placeBar(barItem); }, { passive: true });
 
   bar.addEventListener('click', function (e) {
@@ -385,6 +398,7 @@
     if (!btn || !barItem) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tooSoon()) return;
     var list = barItem.parentElement;
     var index = Number(barItem.getAttribute('data-ks-i'));
     var count = list.querySelectorAll(':scope > [data-ks-i]').length;
@@ -475,7 +489,7 @@
   optChip.addEventListener('click', function (e) {
     e.preventDefault();
     e.stopPropagation();
-    if (!optEl) return;
+    if (!optEl || tooSoon()) return;
     var el = optEl;
     hideOptChip();
     removePart(el);
@@ -593,6 +607,7 @@
     if (!b || b.disabled || !secWrap) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tooSoon()) return;
     var op = b.getAttribute('data-sop');
     var inst = secWrap.getAttribute('data-ks-instance');
     if (op === 'ask') {
@@ -616,7 +631,7 @@
     post(msg);
   });
 
-  document.addEventListener('mouseover', function (e) {
+  function overPart(e) {
     var t = e.target;
     if (!t.closest) return;
     if (t.closest('.ks-ui')) { clearTimeout(secTimer); return; }
@@ -627,8 +642,18 @@
     clearTimeout(secTimer);
     if (wrap) showSection(wrap);
     else secTimer = setTimeout(hideSectionUi, 400);
-  });
+  }
+  document.addEventListener('mouseover', function (e) { if (!touch) overPart(e); });
+  // Touch: the same controls, once the tap has done its own job.
+  document.addEventListener('click', function (e) {
+    if (!touch || !e.target.closest || e.target.closest('#ks-item-bar,.ks-ui,#ks-empty-page,#ks-text-bar')) return;
+    if (editing) { bar.style.display = 'none'; barItem = null; hideOptChip(); hideSectionUi(); return; }
+    overItem(e);
+    overPart(e);
+    shownAt = Date.now();
+  }, true);
   html.addEventListener('mouseleave', function () {
+    if (touch) return;
     clearTimeout(secTimer);
     secTimer = setTimeout(function () { hideSectionUi(); hideOptChip(); }, 400);
   });
