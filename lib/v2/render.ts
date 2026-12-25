@@ -734,7 +734,7 @@ ${body}
 ${footerWithAttribution}
 ${modules.join('\n')}
 <script src="${assetBase}/ks/runtime.js?v=5" defer></script>
-${mode === 'edit' ? `<script src="${assetBase}/ks/editor.js?v=8" defer></script>` : ''}
+${mode === 'edit' ? `<script src="${assetBase}/ks/editor.js?v=10" defer></script>` : ''}
 </body>
 </html>`;
 

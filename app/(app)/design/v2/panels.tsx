@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, ImageIcon, Link2, Loader2, Plus, Trash2 } from 'lucide-react';
 import {
   FONT_CHOICES,
@@ -11,6 +11,7 @@ import {
   type InstanceContent,
   type PageInfo,
 } from './api';
+import { usePhoneUi } from './mobile-ui';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -48,18 +49,26 @@ function IconBtn({ title, onClick, disabled, children }: { title: string; onClic
 // Content form (the "form view" of a section)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function ContentForm({ content, actions }: { content: InstanceContent; actions: PanelActions }) {
+/** Tell the editor there's typing here that a stray tap shouldn't throw away. */
+function useDirty(dirty: boolean, onDirty?: (dirty: boolean) => void) {
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
+}
+
+export function ContentForm({ content, actions, openItem }: { content: InstanceContent; actions: PanelActions; openItem?: { path: string; index: number } }) {
   return (
     <div className="space-y-3">
       {content.fields.map((f) => (
-        <FieldEditor key={f.id} field={f} value={content.values[f.id]?.value} instance={content.instance} path={f.id} actions={actions} />
+        <FieldEditor key={f.id} field={f} value={content.values[f.id]?.value} instance={content.instance} path={f.id} actions={actions} openIndex={openItem?.path === f.id ? openItem.index : undefined} />
       ))}
       {content.fields.length === 0 && <p className="text-xs text-slate-400">Nothing to edit in this section.</p>}
     </div>
   );
 }
 
-function FieldEditor({ field, value, instance, path, actions }: { field: FieldInfo; value: unknown; instance: string; path: string; actions: PanelActions }) {
+function FieldEditor({ field, value, instance, path, actions, openIndex }: { field: FieldInfo; value: unknown; instance: string; path: string; actions: PanelActions; openIndex?: number }) {
   const v = isObj(value) ? value : {};
   const label = field.label || field.id;
   const hidden = !!v.hidden;
@@ -133,22 +142,24 @@ function FieldEditor({ field, value, instance, path, actions }: { field: FieldIn
         </div>
       );
     case 'list':
-      return <ListEditor field={field} value={v} instance={instance} path={path} actions={actions} label={label} hidden={hidden} hideToggle={hideToggle} />;
+      return <ListEditor field={field} value={v} instance={instance} path={path} actions={actions} label={label} hidden={hidden} hideToggle={hideToggle} openIndex={openIndex} />;
     default:
       return null;
   }
 }
 
-function ListEditor({ field, value, instance, path, actions, label, hidden, hideToggle }: { field: FieldInfo; value: Obj; instance: string; path: string; actions: PanelActions; label: string; hidden: boolean; hideToggle: React.ReactNode }) {
+function ListEditor({ field, value, instance, path, actions, label, hidden, hideToggle, openIndex }: { openIndex?: number; field: FieldInfo; value: Obj; instance: string; path: string; actions: PanelActions; label: string; hidden: boolean; hideToggle: React.ReactNode }) {
   const items = Array.isArray(value.items) ? (value.items as Obj[]) : [];
   // Controlled so an expanded item stays open while saves refresh the editor.
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(openIndex ?? null);
+  const opened = useRef<HTMLDivElement>(null);
+  useEffect(() => { opened.current?.scrollIntoView({ block: 'start' }); }, []);
   return (
     <div className={hidden ? 'opacity-50' : ''}>
       <FieldLabel label={`${label} (${items.length})`} extra={hideToggle} />
       <div className="space-y-2">
         {items.map((item, i) => (
-          <div key={i} className="rounded-lg border border-slate-200 bg-white">
+          <div key={i} ref={i === openIndex ? opened : undefined} className="rounded-lg border border-slate-200 bg-white">
             <div className="flex items-center gap-1 px-2 py-1.5 text-sm text-slate-700">
               <button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
                 {open === i ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
@@ -238,6 +249,7 @@ export function PagesPanel({
   onUpdate,
   onAdd,
   onDelete,
+  onDirty,
 }: {
   state: EditorState;
   currentId: string;
@@ -245,6 +257,7 @@ export function PagesPanel({
   onUpdate: (pageId: string, patch: Obj) => Promise<void>;
   onAdd: (input: { title: string; copyFrom?: string }) => Promise<void>;
   onDelete: (pageId: string) => Promise<void>;
+  onDirty?: (dirty: boolean) => void;
 }) {
   const [newTitle, setNewTitle] = useState('');
   const [copyFrom, setCopyFrom] = useState('');
@@ -264,7 +277,7 @@ export function PagesPanel({
         ))}
       </ul>
 
-      {current && <PageSettings key={current.id} page={current} onUpdate={onUpdate} onDelete={onDelete} />}
+      {current && <PageSettings key={current.id} page={current} onUpdate={onUpdate} onDelete={onDelete} onDirty={onDirty} />}
 
       <div className="rounded-xl border border-slate-200 p-3">
         <p className="mb-2 text-sm font-semibold text-slate-800">Add a page</p>
@@ -290,13 +303,14 @@ export function PagesPanel({
   );
 }
 
-function PageSettings({ page, onUpdate, onDelete }: { page: PageInfo; onUpdate: (pageId: string, patch: Obj) => Promise<void>; onDelete: (pageId: string) => Promise<void> }) {
+function PageSettings({ page, onUpdate, onDelete, onDirty }: { page: PageInfo; onDirty?: (dirty: boolean) => void; onUpdate: (pageId: string, patch: Obj) => Promise<void>; onDelete: (pageId: string) => Promise<void> }) {
   const [navLabel, setNavLabel] = useState(page.navLabel);
   const [seoTitle, setSeoTitle] = useState(page.seo.title || '');
   const [seoDescription, setSeoDescription] = useState(page.seo.description || '');
   const [showInNav, setShowInNav] = useState(page.showInNav);
   const [busy, setBusy] = useState(false);
   const dirty = navLabel !== page.navLabel || seoTitle !== (page.seo.title || '') || seoDescription !== (page.seo.description || '') || showInNav !== page.showInNav;
+  useDirty(dirty, onDirty);
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 p-3">
@@ -337,17 +351,31 @@ function PageSettings({ page, onUpdate, onDelete }: { page: PageInfo; onUpdate: 
 // Brand
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function BrandPanel({ state, onSave, onLogo, onFavicon, onFaviconReset }: {
+export function BrandPanel({ state, onSave, onLogo, onFavicon, onFaviconReset, onPreview, onDirty }: {
   state: EditorState;
   onSave: (overrides: Record<string, string | null>) => Promise<void>;
   onLogo: () => void;
   onFavicon: () => void;
   onFaviconReset: () => void;
+  /** Show colours and fonts on the page while they're being picked, before Apply. */
+  onPreview?: (vars: Record<string, { value: string; font?: string }>) => void;
+  onDirty?: (dirty: boolean) => void;
 }) {
+  const { phone } = usePhoneUi();
   const editable = state.theme.tokens.filter((t) => t.editable);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const valueOf = (name: string) => draft[name] ?? state.theme.ownerOverrides[name] ?? state.theme.tokens.find((t) => t.name === name)?.value ?? '';
+  useDirty(Object.keys(draft).length > 0, onDirty);
+  const tokens = state.theme.tokens;
+  useEffect(() => {
+    if (!onPreview) return;
+    onPreview(Object.fromEntries(Object.entries(draft).map(([name, v]) => {
+      const token = tokens.find((t) => t.name === name);
+      const value = v || token?.value || ''; // empty: back to the design's own
+      return [name, { value, ...(token?.type === 'font' && v ? { font: v.split(',')[0].replace(/['"]/g, '').trim() } : {}) }];
+    })));
+  }, [draft, tokens, onPreview]);
 
   return (
     <div className="space-y-4">
@@ -397,7 +425,10 @@ export function BrandPanel({ state, onSave, onLogo, onFavicon, onFaviconReset }:
                 <button onClick={() => setDraft((d) => ({ ...d, [t.name]: '' }))} className="text-[11px] text-slate-400 hover:text-slate-700">Reset to design</button>
               )}
             </div>
-            {t.type === 'color' ? (
+            {t.type === 'color' && phone && /^#[0-9a-f]{6}$/i.test(valueOf(t.name)) ? (
+              // Phones: one big swatch that opens the system colour picker.
+              <input type="color" aria-label={t.label || t.name} value={valueOf(t.name)} onChange={(e) => setDraft((d) => ({ ...d, [t.name]: e.target.value }))} className="h-12 w-full cursor-pointer rounded-lg border border-slate-300 bg-white p-1" />
+            ) : t.type === 'color' ? (
               <div className="flex items-center gap-2">
                 <input type="color" aria-label={`${t.label || t.name} picker`} value={/^#[0-9a-f]{6}$/i.test(valueOf(t.name)) ? valueOf(t.name) : '#000000'} onChange={(e) => setDraft((d) => ({ ...d, [t.name]: e.target.value }))} className="h-9 w-12 cursor-pointer rounded border border-slate-200" />
                 <input aria-label={t.label || t.name} value={valueOf(t.name)} onChange={(e) => setDraft((d) => ({ ...d, [t.name]: e.target.value }))} className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
@@ -424,7 +455,7 @@ export function BrandPanel({ state, onSave, onLogo, onFavicon, onFaviconReset }:
             setDraft({});
             setBusy(false);
           }}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          className={`inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white ${phone ? 'sticky bottom-0 shadow-lg disabled:bg-blue-400' : 'disabled:opacity-40'}`}
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />} Apply brand changes
         </button>
@@ -437,10 +468,18 @@ export function BrandPanel({ state, onSave, onLogo, onFavicon, onFaviconReset }:
 // Business info
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function BusinessPanel({ state, onSave }: { state: EditorState; onSave: (input: Obj) => Promise<void> }) {
+export type BusinessField = 'name' | 'phone' | 'email' | 'streetAddress' | 'hours';
+
+export function BusinessPanel({ state, onSave, focus, onDirty }: {
+  state: EditorState;
+  onSave: (input: Obj) => Promise<void>;
+  /** The detail the owner tapped on the page: scrolled to and highlighted. */
+  focus?: BusinessField;
+  onDirty?: (dirty: boolean) => void;
+}) {
   const bp = (state.site.businessProfile || {}) as Record<string, unknown>;
   const s = (v: unknown) => (typeof v === 'string' ? v : '');
-  const [form, setForm] = useState({
+  const saved = {
     name: state.site.title,
     phone: s(bp.telephone),
     email: s(state.site.contactEmail),
@@ -449,12 +488,18 @@ export function BusinessPanel({ state, onSave }: { state: EditorState; onSave: (
     region: s(bp.addressRegion),
     postalCode: s(bp.postalCode),
     hours: Array.isArray(bp.openingHours) ? (bp.openingHours as string[]).join('\n') : '',
-  });
+  };
+  const [form, setForm] = useState(saved);
+  const tidy = (v: string) => v.split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
+  useDirty((Object.keys(saved) as Array<keyof typeof saved>).some((k) => tidy(form[k]) !== tidy(saved[k])), onDirty);
+  const focused = useRef<HTMLLabelElement>(null);
+  useEffect(() => { focused.current?.scrollIntoView({ block: 'center' }); }, [focus]);
+  const mark = (k: string) => (k === focus ? { ref: focused, className: 'block rounded-lg text-xs font-medium text-slate-600 ring-2 ring-blue-500 ring-offset-4' } : { className: 'block text-xs font-medium text-slate-600' });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const input = (k: keyof typeof form, label: string) => (
-    <label className="block text-xs font-medium text-slate-600">{label}
-      <input value={form[k]} onChange={set(k)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
+    <label {...mark(k)}>{label}
+      <input {...(k === 'phone' ? { type: 'tel' } : k === 'email' ? { type: 'email', autoCapitalize: 'none' } : {})} value={form[k]} onChange={set(k)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
     </label>
   );
 
@@ -470,7 +515,7 @@ export function BusinessPanel({ state, onSave }: { state: EditorState; onSave: (
         {input('region', 'Province / state')}
       </div>
       {input('postalCode', 'Postal code')}
-      <label className="block text-xs font-medium text-slate-600">Opening hours (one per line)
+      <label {...mark('hours')}>Opening hours (one per line)
         <textarea value={form.hours} onChange={set('hours')} rows={4} placeholder={'Mo-Fr 08:00-17:00\nSa 09:00-13:00'} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
       </label>
       <button

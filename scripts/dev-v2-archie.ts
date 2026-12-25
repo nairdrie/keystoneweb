@@ -27,7 +27,8 @@ const SECTIONS: Record<string, { name: string; html: string }> = {
 <nav><ul data-ks-nav><li><a href="/">Home</a></li></ul></nav>
 <a class="btn call" data-ks="@business.phone" href="tel:">(905) 555-0100</a></header>
 <style>.bar{display:flex;align-items:center;gap:2rem;padding:1.25rem 0}.brand{font:700 1.4rem var(--font-display);text-decoration:none}
-nav{margin-left:auto}nav ul{display:flex;gap:1.5rem;list-style:none;margin:0;padding:0}nav a{text-decoration:none;font-weight:500}</style>`,
+nav{margin-left:auto}nav ul{display:flex;gap:1.5rem;list-style:none;margin:0;padding:0}nav a{text-decoration:none;font-weight:500}
+@media(max-width:700px){nav{display:none}.call{margin-left:auto}}</style>`,
   },
   hero: {
     name: 'Hero — headline and photo',
@@ -42,7 +43,8 @@ nav{margin-left:auto}nav ul{display:flex;gap:1.5rem;list-style:none;margin:0;pad
 .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--brand);font-weight:700}
 h1{font-size:clamp(2.8rem,6.5vw,5.6rem);font-weight:800}h1 em{color:var(--brand)}.swash{background:linear-gradient(transparent 62%,#fcd34d 62%)}.intro{font-size:1.15rem;max-width:34ch;opacity:.85}
 .ctas{display:flex;gap:.75rem;margin:2rem 0}.art{position:relative}.blob{position:absolute;inset:-12% -10% auto auto;width:80%;color:var(--brand);opacity:.18;z-index:0}
-.photo{position:relative;z-index:1;width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:28px}</style>`,
+.photo{position:relative;z-index:1;width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:28px}
+@media(max-width:700px){.hero{grid-template-columns:1fr;gap:2rem;padding:2rem 0 4rem}.photo{aspect-ratio:4/3}}</style>`,
   },
   features: {
     name: 'Why us — three cards',
@@ -52,7 +54,8 @@ h1{font-size:clamp(2.8rem,6.5vw,5.6rem);font-weight:800}h1 em{color:var(--brand)
 <li data-ks-item><h3 data-ks="name">25-year warranty</h3><p data-ks="text">In writing, <span class="pop">transferable</span> to the next owner.</p></li>
 <li data-ks-item><h3 data-ks="name">Spotless sites</h3><p data-ks="text">Magnet sweeps for every nail.</p></li></ul></section>
 <style>.feat{padding:4rem 0}h2{font-size:2.6rem;margin-bottom:2rem}mark{background:none;color:var(--brand)}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:1.5rem;list-style:none;margin:0;padding:0}
-.cards li{background:#fff;border-radius:18px;padding:1.5rem}.pop{font-style:italic;color:var(--brand)}</style>`,
+.cards li{background:#fff;border-radius:18px;padding:1.5rem}.pop{font-style:italic;color:var(--brand)}
+@media(max-width:700px){.cards{grid-template-columns:1fr}}</style>`,
   },
   footer: {
     name: 'Footer',

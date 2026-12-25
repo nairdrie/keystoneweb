@@ -10,8 +10,17 @@
  *                    section (move/hide/show/duplicate/remove), section-ask,
  *                    section-content, add-section, remove (a field, list or background)
  *                    reload (a change couldn't be applied in place)
+ *                    phone editor only: target (what's selected, or kind: null),
+ *                    target-ask, editing (the keyboard is up)
  *   parent → iframe: ks:scrollTo, ks:highlight, ks:preview-field, ks:ask-clear, ks:meta,
- *                    ks:apply (show an edit right away while it saves)
+ *                    ks:apply (show an edit right away while it saves),
+ *                    ks:theme (try colours/fonts before they're saved)
+ *                    phone editor only: ks:inset (how much a sheet or the keyboard covers),
+ *                    ks:taps (what a tap does: edit, point (aim Archie) or dismiss (close a sheet)),
+ *                    ks:unpick, ks:compact
+ *
+ * Phone editor ("compact", switched on by ks:meta): nothing floats over the page.
+ * A tap selects, and the editor window shows the actions for it in its bottom bar.
  */
 (function () {
   'use strict';
@@ -27,7 +36,7 @@
   var here = document.currentScript && document.currentScript.src;
   if (here) {
     var te = document.createElement('script');
-    te.src = here.replace(/editor\.js(\?.*)?$/, 'text-editor.js?v=2');
+    te.src = here.replace(/editor\.js(\?.*)?$/, 'text-editor.js?v=3');
     te.defer = true;
     document.head.appendChild(te);
   }
@@ -37,12 +46,24 @@
     window.parent.postMessage(msg, target);
   }
 
+  // ── Touch ────────────────────────────────────────────────────────────────
+  // A tap fires mouseover before click. Controls shown on hover would appear
+  // under the finger and take that same tap (a "Remove" chip deleting what the
+  // owner only meant to touch), so with touch they come up after the tap instead.
+  var touch = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+  function notePointer(e) { touch = e.pointerType !== 'mouse'; }
+  document.addEventListener('pointerdown', notePointer, true);
+  document.addEventListener('pointermove', notePointer, { capture: true, passive: true });
+  // The second tap of a double-tap must not land on a control that just appeared.
+  var shownAt = 0;
+  function tooSoon() { return touch && Date.now() - shownAt < 400; }
+
   var style = document.createElement('style');
   style.textContent = [
     '[data-ks-f]{cursor:pointer;transition:outline-color .12s}',
-    '[data-ks-f]:hover{outline:2px solid rgba(37,99,235,.9)!important;outline-offset:3px}',
+    '@media(hover:hover){[data-ks-f]:hover{outline:2px solid rgba(37,99,235,.9)!important;outline-offset:3px}}',
     '[data-ks-t="text"]:hover,[data-ks-t="richtext"]:hover{cursor:text}',
-    '[data-ks-g]:hover{outline:2px dashed rgba(124,58,237,.9)!important;outline-offset:3px;cursor:pointer}',
+    '@media(hover:hover){[data-ks-g]:hover{outline:2px dashed rgba(124,58,237,.9)!important;outline-offset:3px;cursor:pointer}}',
     '[data-ks-editing]{outline:2px solid #2563eb!important;outline-offset:3px;cursor:text!important;background:rgba(37,99,235,.06)}',
     '[data-ks-instance][data-ks-hidden]>*{opacity:.35!important}',
     '[data-ks-c]>[data-ks-sample]{opacity:.5;outline:1px dashed #94a3b8;outline-offset:2px}',
@@ -68,6 +89,12 @@
     '#ks-rm-chip{padding:2px}',
     '#ks-rm-chip button{padding:4px 8px}',
     '[data-ks-instance].ks-hover>*{box-shadow:inset 0 0 0 2px rgba(37,99,235,.35)}',
+    // iOS only sends clicks for elements that look clickable.
+    'html.ks-compact body,html.ks-compact body *{cursor:pointer;-webkit-tap-highlight-color:transparent}',
+    'html.ks-compact form :is(input,textarea,select):not([type=checkbox]):not([type=radio]){pointer-events:none}',
+    'html.ks-compact .ks-sel>*{box-shadow:none}',
+    'html.ks-compact [data-ks-picked]:not([data-ks-editing]){outline:3px solid #2563eb!important;outline-offset:2px}',
+    '#ks-spacer{height:0;pointer-events:none}',
     '#ks-empty-page{display:flex;justify-content:center;padding:96px 16px}',
   ].join('\n');
   document.head.appendChild(style);
@@ -96,6 +123,15 @@
   var original = '';
   var textEd = null; // KsText handle while the formatting editor runs
 
+  // Phone editor state (see "Phone editor" below).
+  var compact = false;
+  var pointing = false;  // Archie is open: taps only aim him
+  var dismissing = false; // a settings sheet is open: a tap only closes it
+  var picked = null;
+  var pickedKind = '';
+  var inset = 0;    // px of this window's bottom covered by a sheet or the keyboard
+  var insetTop = 0; // px of its top scrolled out of view (iOS pans when the keyboard opens)
+
   function inTextBar(node) {
     return !!(textEd && node && textEd.toolbar.contains(node));
   }
@@ -106,6 +142,7 @@
     editing = el;
     original = el.innerHTML;
     el.setAttribute('data-ks-editing', '');
+    if (compact) post({ type: 'editing', on: true });
     if (window.KsText) {
       var styles = [];
       try { styles = JSON.parse(el.getAttribute('data-ks-st') || '[]'); } catch (e) { styles = []; }
@@ -118,7 +155,12 @@
           allowLinks: !(el.closest('a,button') || el.querySelector('a[data-ks-f]')),
           point: point || null,
           onRemove: function () { finishEditing(false); removePart(el); },
+          compact: compact,
+          inset: { top: insetTop, bottom: inset },
+          onDone: function () { finishEditing(true); },
+          onAsk: function () { finishEditing(true); post({ type: 'target-ask', target: askTarget(el) }); },
         });
+        updateSpacer();
         return;
       } catch (err) {
         textEd = null;
@@ -127,6 +169,7 @@
     }
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'true');
+    if (compact) el.setAttribute('enterkeyhint', el.getAttribute('data-ks-t') === 'richtext' ? 'enter' : 'done');
     el.focus();
     try {
       var range = document.createRange();
@@ -142,6 +185,13 @@
     var el = editing;
     if (!el) return;
     editing = null;
+    if (compact) {
+      // Puts the phone's keyboard away.
+      var active = document.activeElement;
+      if (active && active !== document.body && active.blur) active.blur();
+      post({ type: 'editing', on: false });
+      setTimeout(function () { updateSpacer(); if (picked === el) sendPicked(true); }, 0);
+    }
     if (textEd) {
       var ed = textEd;
       textEd = null;
@@ -155,6 +205,7 @@
       return;
     }
     el.removeAttribute('contenteditable');
+    el.removeAttribute('enterkeyhint');
     el.removeAttribute('data-ks-editing');
     if (!save) {
       el.innerHTML = original;
@@ -235,7 +286,7 @@
     var all = [copy].concat(Array.prototype.slice.call(copy.querySelectorAll ? copy.querySelectorAll('*') : []));
     all.forEach(function (n) {
       if (!n.removeAttribute) return;
-      ['data-ks-f', 'data-ks-t', 'data-ks-ask', 'data-ks-editing', 'contenteditable', 'spellcheck'].forEach(function (a) { n.removeAttribute(a); });
+      ['data-ks-f', 'data-ks-t', 'data-ks-ask', 'data-ks-picked', 'data-ks-editing', 'contenteditable', 'spellcheck'].forEach(function (a) { n.removeAttribute(a); });
       if (n.classList) { n.classList.remove('ks-sel', 'ks-hover'); if (!n.classList.length) n.removeAttribute('class'); }
     });
     var out = copy.outerHTML || '';
@@ -260,15 +311,27 @@
     return hints;
   }
 
-  function ask(e) {
-    var el = e.target;
-    if (!el || el.nodeType !== 1 || el === document.body || el === html) el = null;
-    var svg = el && el.closest ? el.closest('svg') : null;
-    if (svg) el = svg; // report the whole graphic, not one path inside it
+  function askable(t) {
+    if (!t || t.nodeType !== 1 || t === document.body || t === html) return null;
+    return (t.closest && t.closest('svg')) || t; // report the whole graphic, not one path inside it
+  }
+  function askTarget(el) {
     var wrapper = el ? el.closest('[data-ks-instance]') : null;
+    return {
+      instance: wrapper ? wrapper.getAttribute('data-ks-instance') : null,
+      section: wrapper ? wrapper.getAttribute('data-ks-section') : null,
+      tag: el ? el.tagName.toLowerCase() : 'body',
+      selector: el ? cssPath(el, wrapper) : null,
+      text: el ? (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) : '',
+      html: el ? cleanHtml(el) : null,
+      hints: el ? hintsFor(el) : [],
+    };
+  }
+
+  function ask(e) {
+    var el = askable(e.target);
     clearAsk();
     if (el) { askEl = el; el.setAttribute('data-ks-ask', ''); }
-    var text = el ? (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
     var r = el ? el.getBoundingClientRect() : null;
     post({
       type: 'ask',
@@ -277,21 +340,22 @@
       // The editor places Archie beside this box (iframe viewport coordinates).
       rect: r ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom } : null,
       scrollY: Math.round(window.scrollY),
-      target: {
-        instance: wrapper ? wrapper.getAttribute('data-ks-instance') : null,
-        section: wrapper ? wrapper.getAttribute('data-ks-section') : null,
-        tag: el ? el.tagName.toLowerCase() : 'body',
-        selector: el ? cssPath(el, wrapper) : null,
-        text: text,
-        html: el ? cleanHtml(el) : null,
-        hints: el ? hintsFor(el) : [],
-      },
+      target: askTarget(el),
     });
+  }
+
+  /** What an image or link holds right now, for the dialog that edits it. */
+  function currentOf(field) {
+    var t = field.getAttribute('data-ks-t');
+    return t === 'image' ? { src: field.getAttribute('src'), alt: field.getAttribute('alt') }
+      : t === 'link' ? { href: field.getAttribute('href'), label: field.innerHTML, newTab: field.getAttribute('target') === '_blank' }
+      : null;
   }
 
   // ── Clicks ───────────────────────────────────────────────────────────────
   document.addEventListener('click', function (e) {
     if (e.target.closest && e.target.closest('#ks-item-bar,.ks-ui,#ks-empty-page,#ks-text-bar')) return;
+    if (compact) { compactTap(e); return; }
     var link = e.target.closest ? e.target.closest('a[href]') : null;
     var field = e.target.closest ? e.target.closest('[data-ks-f]') : null;
 
@@ -334,9 +398,7 @@
         instance: inst,
         path: field.getAttribute('data-ks-f'),
         fieldType: t,
-        current: t === 'image' ? { src: field.getAttribute('src'), alt: field.getAttribute('alt') }
-          : t === 'link' ? { href: field.getAttribute('href'), label: field.innerHTML, newTab: field.getAttribute('target') === '_blank' }
-          : null,
+        current: currentOf(field),
       });
       return;
     }
@@ -368,7 +430,7 @@
     bar.style.left = Math.max(4, Math.min(window.innerWidth - bar.offsetWidth - 4, r.right - bar.offsetWidth)) + 'px';
   }
 
-  document.addEventListener('mouseover', function (e) {
+  function overItem(e) {
     if (editing) return;
     if (e.target.closest && e.target.closest('#ks-item-bar')) { clearTimeout(hideTimer); return; }
     var item = e.target.closest ? e.target.closest('[data-ks-l] > [data-ks-i], [data-ks-l] > [data-ks-ghost]') : null;
@@ -377,7 +439,8 @@
       clearTimeout(hideTimer);
       hideTimer = setTimeout(function () { bar.style.display = 'none'; barItem = null; }, 400);
     }
-  });
+  }
+  document.addEventListener('mouseover', function (e) { if (!touch && !compact) overItem(e); });
   window.addEventListener('scroll', function () { if (barItem) placeBar(barItem); }, { passive: true });
 
   bar.addEventListener('click', function (e) {
@@ -385,6 +448,7 @@
     if (!btn || !barItem) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tooSoon()) return;
     var list = barItem.parentElement;
     var index = Number(barItem.getAttribute('data-ks-i'));
     var count = list.querySelectorAll(':scope > [data-ks-i]').length;
@@ -475,7 +539,7 @@
   optChip.addEventListener('click', function (e) {
     e.preventDefault();
     e.stopPropagation();
-    if (!optEl) return;
+    if (!optEl || tooSoon()) return;
     var el = optEl;
     hideOptChip();
     removePart(el);
@@ -593,6 +657,7 @@
     if (!b || b.disabled || !secWrap) return;
     e.preventDefault();
     e.stopPropagation();
+    if (tooSoon()) return;
     var op = b.getAttribute('data-sop');
     var inst = secWrap.getAttribute('data-ks-instance');
     if (op === 'ask') {
@@ -616,7 +681,7 @@
     post(msg);
   });
 
-  document.addEventListener('mouseover', function (e) {
+  function overPart(e) {
     var t = e.target;
     if (!t.closest) return;
     if (t.closest('.ks-ui')) { clearTimeout(secTimer); return; }
@@ -627,8 +692,18 @@
     clearTimeout(secTimer);
     if (wrap) showSection(wrap);
     else secTimer = setTimeout(hideSectionUi, 400);
-  });
+  }
+  document.addEventListener('mouseover', function (e) { if (!touch && !compact) overPart(e); });
+  // Touch: the same controls, once the tap has done its own job.
+  document.addEventListener('click', function (e) {
+    if (!touch || compact || !e.target.closest || e.target.closest('#ks-item-bar,.ks-ui,#ks-empty-page,#ks-text-bar')) return;
+    if (editing) { bar.style.display = 'none'; barItem = null; hideOptChip(); hideSectionUi(); return; }
+    overItem(e);
+    overPart(e);
+    shownAt = Date.now();
+  }, true);
   html.addEventListener('mouseleave', function () {
+    if (touch) return;
     clearTimeout(secTimer);
     secTimer = setTimeout(function () { hideSectionUi(); hideOptChip(); }, 400);
   });
@@ -646,6 +721,170 @@
     mainEl.appendChild(empty);
   }
   ensureEmptyPage();
+
+  // ── Phone editor ─────────────────────────────────────────────────────────
+  function sendPicked(refresh) {
+    if (!picked) return;
+    var el = picked;
+    var wrap = el.closest('[data-ks-instance]');
+    var item = el.closest('[data-ks-l] > [data-ks-i]');
+    var isField = pickedKind !== 'item' && pickedKind !== 'other';
+    var list = wrap ? bodySections() : [];
+    post({
+      type: 'target',
+      refresh: !!refresh,
+      kind: pickedKind,
+      instance: instanceOf(el),
+      path: isField ? el.getAttribute('data-ks-f') : null,
+      current: isField ? currentOf(el) : null,
+      item: item ? {
+        path: item.parentElement.getAttribute('data-ks-l'),
+        index: Number(item.getAttribute('data-ks-i')),
+        count: item.parentElement.querySelectorAll(':scope > [data-ks-i]').length,
+      } : null,
+      section: wrap ? { key: wrap.getAttribute('data-ks-section'), global: isGlobal(wrap), index: list.indexOf(wrap), count: list.length } : null,
+      ask: askTarget(el),
+    });
+  }
+  function unpick(silent) {
+    if (picked) picked.removeAttribute('data-ks-picked');
+    picked = null;
+    pickedKind = '';
+    if (!silent) post({ type: 'target', kind: null });
+  }
+  function pickEl(el, kind) {
+    if (picked && picked !== el) picked.removeAttribute('data-ks-picked');
+    picked = el;
+    pickedKind = kind;
+    el.setAttribute('data-ks-picked', '');
+    sendPicked(false);
+    revealSoon();
+  }
+  /** After a change was applied: is the selection still on the page, and where? */
+  function recheckPicked() {
+    if (!picked) return;
+    // Copies made by "duplicate" carry the mark too.
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ks-picked]'), function (n) { if (n !== picked) n.removeAttribute('data-ks-picked'); });
+    if (!document.contains(picked) || !picked.getClientRects().length) unpick(false);
+    else sendPicked(true);
+  }
+
+  function compactTap(e) {
+    var t = e.target;
+    if (!t.closest) return;
+    if (dismissing) { e.preventDefault(); post({ type: 'dismiss' }); return; }
+    var field = t.closest('[data-ks-f]');
+    if (field && field.getAttribute('data-ks-t') === 'toggle') field = null;
+    if (editing && field === editing) return;
+    var type = field ? field.getAttribute('data-ks-t') : '';
+    var isText = type === 'text' || type === 'richtext';
+    // A tap away from the text being edited only ends the edit (unless it's on more text).
+    var wasEditing = !!editing || downWhileEditing;
+    downWhileEditing = false;
+    if (editing) finishEditing(true);
+    // Accordions still open and close, so what's inside them can be reached.
+    if (field || !t.closest('summary,label,input[type=checkbox],input[type=radio]')) e.preventDefault();
+    if (wasEditing && !isText && !pointing) return;
+
+    if (!pointing) {
+      var ghost = t.closest('[data-ks-l] > [data-ks-ghost]');
+      if (ghost) {
+        post({ type: 'list', op: 'add', instance: instanceOf(ghost), path: ghost.parentElement.getAttribute('data-ks-l'), index: 0 });
+        return;
+      }
+      var global = t.closest('[data-ks-g]');
+      if (global && (!field || !global.contains(field))) {
+        unpick(false);
+        post({ type: 'global', binding: global.getAttribute('data-ks-g') });
+        return;
+      }
+      var link = !field && t.closest('a[href]');
+      var m = link && (link.getAttribute('href') || '').match(/\/v2r\/draft\/[^/]+(\/[^?#]*)?/);
+      if (m && !link.closest('[data-ks-c]')) { unpick(false); post({ type: 'navigate', path: m[1] || '/' }); return; }
+    }
+    var collection = t.closest('[data-ks-c]');
+    if (collection && (!field || !collection.contains(field) || field === collection)) {
+      if (!pointing) post({ type: 'collection', kind: collection.getAttribute('data-ks-c'), sample: !!t.closest('[data-ks-sample]') });
+      pickEl(askable(t) || collection, 'other');
+      return;
+    }
+    if (field) {
+      pickEl(field, isText ? 'text' : type);
+      if (isText && !pointing) startEditing(field, { x: e.clientX, y: e.clientY });
+      return;
+    }
+    var item = t.closest('[data-ks-l] > [data-ks-i]');
+    if (item) { pickEl(item, 'item'); return; }
+    var el = askable(t);
+    if (el) pickEl(el, 'other'); else unpick(false);
+  }
+
+  /** Room to scroll the end of the page clear of a sheet, the keyboard or the text bar. */
+  var spacer = null;
+  function updateSpacer() {
+    var h = compact ? inset + (editing && textEd ? textEd.toolbar.offsetHeight : 0) : 0;
+    if (!spacer) {
+      if (!h) return;
+      spacer = document.createElement('div');
+      spacer.id = 'ks-spacer';
+      spacer.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(spacer);
+    }
+    spacer.style.height = h + 'px';
+  }
+  var revealTimer = null;
+  function revealSoon() {
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(function () {
+      if (!compact) return;
+      if (editing) { if (textEd && textEd.reveal) textEd.reveal(); return; }
+      if (!picked || !inset) return;
+      var r = picked.getBoundingClientRect();
+      var top = insetTop + 12;
+      var bottom = window.innerHeight - inset - 12;
+      if ((r.top >= top && r.bottom <= bottom) || (r.top <= top && r.bottom >= bottom)) return;
+      var dy = r.height > bottom - top || r.top < top ? r.top - top : r.bottom - bottom;
+      window.scrollBy({ top: dy, behavior: 'smooth' });
+    }, 120);
+  }
+  function setInset(bottom, top) {
+    inset = Math.max(0, Number(bottom) || 0);
+    insetTop = Math.max(0, Number(top) || 0);
+    if (textEd && textEd.setInset) textEd.setInset({ top: insetTop, bottom: inset });
+    updateSpacer();
+    revealSoon();
+  }
+  function setCompact(on) {
+    if (compact === on) return;
+    if (editing) finishEditing(true);
+    compact = on;
+    html.classList.toggle('ks-compact', on);
+    unpick(true);
+    hideSectionUi();
+    hideOptChip();
+    bar.style.display = 'none';
+    barItem = null;
+    setInset(0, 0);
+  }
+
+  // Colours and fonts being tried out in Brand; an empty message puts the page back.
+  var tried = [];
+  var fontsAsked = {};
+  function tryTheme(vars) {
+    tried.forEach(function (name) { html.style.removeProperty('--' + name); });
+    tried = Object.keys(vars || {});
+    tried.forEach(function (name) {
+      var v = vars[name] || {};
+      if (v.font && !fontsAsked[v.font]) {
+        fontsAsked[v.font] = true;
+        var l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(v.font).replace(/%20/g, '+') + ':wght@400;500;600;700&display=swap';
+        document.head.appendChild(l);
+      }
+      html.style.setProperty('--' + name, String(v.value || ''));
+    });
+  }
 
   // ── Changes applied in place (ks:apply) ──────────────────────────────────
   // The editor saves in the background; the page only re-renders when a
@@ -791,6 +1030,7 @@
       }
     } catch (err) { ok = false; }
     refreshUi();
+    if (compact) recheckPicked();
     if (!ok) post({ type: 'reload' });
   }
 
@@ -801,7 +1041,12 @@
     if (d.type === 'ks:scrollTo') window.scrollTo(0, Number(d.y) || 0);
     if (d.type === 'ks:highlight') select(d.instance, true);
     if (d.type === 'ks:ask-clear') clearAsk();
-    if (d.type === 'ks:meta') { names = d.names || {}; colors = d.colors || []; if (secWrap) { var w = secWrap; secWrap = null; showSection(w); } }
+    if (d.type === 'ks:unpick') unpick(true);
+    if (d.type === 'ks:taps') { pointing = d.mode === 'point'; dismissing = d.mode === 'dismiss'; }
+    if (d.type === 'ks:compact') setCompact(!!d.on);
+    if (d.type === 'ks:inset') setInset(d.bottom, d.top);
+    if (d.type === 'ks:theme') tryTheme(d.vars);
+    if (d.type === 'ks:meta') { setCompact(!!d.compact); names = d.names || {}; colors = d.colors || []; if (secWrap) { var w = secWrap; secWrap = null; showSection(w); } }
     if (d.type === 'ks:apply') applyChange(d.change);
   });
 

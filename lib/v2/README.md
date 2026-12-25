@@ -137,6 +137,20 @@ Same split as the business features: Keystone runs accounts and payments, the ag
   `lib/membership/stripe-packages.ts`). The validator warns on links to another site's `/signin`.
 - **Admin**: the Users tab appears for v2 sites using any of the above (`featuresIn`, `/api/v2/engine`).
 
+## The editor on phones
+
+Under 768px wide (or a phone held sideways) `V2Editor.tsx` renders the phone layout (`mobile-shell.tsx`,
+`mobile-ui.tsx`) around the same canvas, dialogs and saving. It switches `public/ks/editor.js` to *compact* mode:
+
+- **Nothing floats over the page.** A tap selects (`target` message) and the editor's bottom bar shows the actions.
+  Text goes straight into editing, with the formatting bar docked above the keyboard.
+- **The canvas is never resized** for the keyboard or a sheet (that would reflow `vh`-based designs). The editor sends
+  `ks:inset` with how much is covered, and the canvas scrolls the caret or selection clear of it.
+- Not offered on phones: tablet/desktop previews and hex colour fields.
+
+On any touch screen, hover controls appear only *after* a tap: `mouseover` fires before `click`, so a control shown
+from it would take that same tap.
+
 ## Archie v2 (in-editor AI)
 
 Owners get Archie inside the v2 editor (`app/(app)/design/v2/archie.tsx`):
@@ -224,6 +238,8 @@ concurrent edits never lose each other.
 - `npm run test:v2` — compiler/renderer unit tests + a full agent/owner flow against an in-memory DB
   (runs in `prebuild`). `scripts/verify-printful.ts` covers store setup and Printful against a mocked Printful API.
 - `npm run test:v2:e2e` — real Next dev server + Chromium, with Supabase emulated over HTTP.
+- `npm run test:v2:e2e:phone` — the editor as an emulated iPhone. The on-screen keyboard is simulated, so check real
+  keyboard behaviour on a phone.
   Set `E2E_SCREENSHOTS=<dir>` for screenshots.
 
 ## Not yet in v2
