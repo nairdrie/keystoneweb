@@ -31,12 +31,12 @@ export default function AccountingDashboard({
   return (
     <div className="space-y-6">
       {/* Tab bar */}
-      <div className="flex items-center gap-2 border-b border-gray-800 pb-0">
+      <div className="flex flex-wrap items-center gap-y-3 border-b border-gray-800 sm:gap-x-2">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors -mb-[1px] ${
+            className={`grow whitespace-nowrap px-1 py-2 text-sm font-medium border-b-2 transition-colors -mb-[1px] sm:grow-0 sm:px-4 ${
               tab === t.id
                 ? 'border-emerald-500 text-white'
                 : 'border-transparent text-gray-400 hover:text-white hover:border-gray-600'
@@ -45,10 +45,10 @@ export default function AccountingDashboard({
             {t.label}
           </button>
         ))}
-        <div className="ml-auto">
+        <div className="order-first w-full sm:order-none sm:ml-auto sm:w-auto">
           <button
             onClick={() => setShowEntryForm(true)}
-            className="rounded-md bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
+            className="whitespace-nowrap rounded-md bg-emerald-600 px-4 py-2 text-sm sm:py-1.5 font-medium text-white hover:bg-emerald-500 transition-colors"
           >
             + Add Entry
           </button>

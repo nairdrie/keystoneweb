@@ -95,7 +95,7 @@ export default async function OpsModerationPage({
   const csaemCount = enriched.filter((e) => e.severity === 'csaem').length;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="max-w-7xl mx-auto sm:p-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-white mb-1">Content Moderation Queue</h1>
         <p className="text-sm text-gray-400">
@@ -113,20 +113,20 @@ export default async function OpsModerationPage({
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
-        <div className="bg-gray-800 rounded-lg p-4">
+      <div className="grid grid-cols-3 gap-2 mb-6 sm:gap-4">
+        <div className="bg-gray-800 rounded-lg p-3 sm:p-4">
           <div className="text-2xl font-bold text-white">{enriched.length}</div>
           <div className="text-sm text-gray-400">
             {showReviewed ? 'Total events (incl. reviewed)' : 'Pending review'}
           </div>
         </div>
-        <div className={`rounded-lg p-4 ${csaemCount > 0 ? 'bg-red-900/60 border border-red-600' : 'bg-gray-800'}`}>
+        <div className={`rounded-lg p-3 sm:p-4 ${csaemCount > 0 ? 'bg-red-900/60 border border-red-600' : 'bg-gray-800'}`}>
           <div className={`text-2xl font-bold ${csaemCount > 0 ? 'text-red-300' : 'text-white'}`}>
             {csaemCount}
           </div>
           <div className="text-sm text-gray-400">CSAEM detections</div>
         </div>
-        <div className="bg-gray-800 rounded-lg p-4">
+        <div className="bg-gray-800 rounded-lg p-3 sm:p-4">
           <div className="text-2xl font-bold text-white">{pendingCount}</div>
           <div className="text-sm text-gray-400">Awaiting review</div>
         </div>

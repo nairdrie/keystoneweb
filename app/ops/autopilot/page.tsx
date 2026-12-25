@@ -234,7 +234,7 @@ export default function OpsAutopilotPage() {
           <EmptyState message="No sites generated yet. Open a lead and hit “Generate site with AI”." />
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-800">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr className="border-b border-gray-800 text-left text-xs uppercase tracking-wide text-gray-500">
                   <th className="px-4 py-3">Business</th>
@@ -328,7 +328,7 @@ export default function OpsAutopilotPage() {
           <EmptyState message="Nothing enrolled yet. Generate a site, then enroll the lead and autopilot starts reaching out." />
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-800">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead>
                 <tr className="border-b border-gray-800 text-left text-xs uppercase tracking-wide text-gray-500">
                   <th className="px-4 py-3">Business</th>
@@ -400,10 +400,10 @@ export default function OpsAutopilotPage() {
         ) : (
           <div className="rounded-lg border border-gray-800 divide-y divide-gray-800/60">
             {(data?.recentEvents ?? []).slice(0, 30).map((event, index) => (
-              <div key={index} className="px-4 py-2.5 flex items-start gap-3 text-sm">
-                <span className="text-xs text-gray-600 whitespace-nowrap mt-0.5 w-32 shrink-0">{formatWhen(event.created_at)}</span>
+              <div key={index} className="px-4 py-2.5 flex flex-wrap items-start gap-x-3 gap-y-1.5 text-sm sm:flex-nowrap">
+                <span className="text-xs text-gray-600 whitespace-nowrap mt-0.5 shrink-0 sm:w-32">{formatWhen(event.created_at)}</span>
                 <span className={`text-xs rounded border px-1.5 py-0.5 shrink-0 ${eventKindStyle(event.kind)}`}>{event.kind}</span>
-                <span className="text-gray-400 min-w-0">
+                <span className="w-full text-gray-400 min-w-0 sm:w-auto">
                   <Link href={`${opsBasePath}/leads/${event.lead_id}`} className="text-gray-300 hover:text-white">{leadName(event.lead_id)}</Link>
                   {event.summary ? ` — ${event.summary}` : ''}
                 </span>

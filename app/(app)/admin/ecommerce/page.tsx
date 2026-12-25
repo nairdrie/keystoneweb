@@ -97,7 +97,7 @@ export default function AdminEcommercePage() {
   ];
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="px-4 py-6 space-y-6 sm:p-6">
       <h2 className="text-base font-bold text-slate-900">Ecommerce</h2>
 
       <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto">

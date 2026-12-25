@@ -130,7 +130,7 @@ export default async function OpsLaunchRequestsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div>
           <h1 className="text-2xl font-bold text-white">Launch Service Requests</h1>
           <p className="mt-1 text-sm text-gray-500">
@@ -138,7 +138,7 @@ export default async function OpsLaunchRequestsPage({
           </p>
         </div>
         <div className="flex items-center gap-4">
-          <span className="text-sm text-gray-500">{count ?? 0} total</span>
+          <span className="whitespace-nowrap text-sm text-gray-500">{count ?? 0} total</span>
           <NewClientButton />
         </div>
       </div>

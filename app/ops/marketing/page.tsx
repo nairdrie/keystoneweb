@@ -79,7 +79,7 @@ export default async function OpsMarketingPage() {
         </div>
         <Link
           href="/marketing/create"
-          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
+          className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 transition-colors"
         >
           + Create Campaign
         </Link>
@@ -100,7 +100,7 @@ export default async function OpsMarketingPage() {
             auto-launch.
           </p>
           <div className="overflow-x-auto rounded-md border border-amber-800/50 bg-gray-950/50">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-amber-800/50 text-left text-xs text-amber-300/70 uppercase tracking-wider">
                   <th className="px-4 py-2.5">Site</th>
@@ -183,7 +183,7 @@ export default async function OpsMarketingPage() {
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-gray-800">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-gray-800 bg-gray-900/50 text-left text-xs text-gray-500 uppercase tracking-wider">
                   <th className="px-4 py-3">Name</th>

@@ -151,7 +151,7 @@ export default function CreateCampaignPage() {
         <div className="space-y-6">
           <div className="space-y-3">
             <label className="text-sm font-medium text-gray-300">Select Channel</label>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {(Object.entries(CHANNEL_LABELS) as [MarketingChannel, string][]).map(([key, label]) => (
                 <button
                   key={key}

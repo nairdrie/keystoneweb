@@ -299,8 +299,8 @@ export default function UserActions({ userId, userEmail, isBanned, currentPlan, 
 
       {/* Contact Modal */}
       {showContact && createPortal(
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60">
-          <div className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 shadow-2xl">
+        <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/60 p-4">
+          <div className="my-auto w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 shadow-2xl">
             <div className="flex items-center justify-between border-b border-gray-800 px-5 py-4">
               <h3 className="text-sm font-semibold text-white">Contact User</h3>
               <button

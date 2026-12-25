@@ -381,7 +381,7 @@ export function BlogPostsManager({ siteId, palette }: {
                 )}
 
                 {!loading && posts.map(post => (
-                    <div key={post.id} className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${post.is_published ? 'border-slate-200 bg-white' : 'border-slate-100 bg-slate-50 opacity-70'}`}>
+                    <div key={post.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 p-3 rounded-xl border transition-all sm:flex-nowrap ${post.is_published ? 'border-slate-200 bg-white' : 'border-slate-100 bg-slate-50 opacity-70'}`}>
                         {post.cover_image ? (
                             <img src={post.cover_image} alt={post.title} className="w-14 h-14 rounded-lg object-cover flex-shrink-0" />
                         ) : (
@@ -412,7 +412,7 @@ export function BlogPostsManager({ siteId, palette }: {
                                 )}
                             </div>
                         </div>
-                        <div className="flex items-center gap-1 flex-shrink-0">
+                        <div className="flex w-full items-center justify-end gap-3 flex-shrink-0 sm:w-auto sm:gap-1">
                             <button
                                 onClick={() => handleToggleFeatured(post)}
                                 title={post.is_featured ? 'Remove featured article' : 'Set as featured article'}
