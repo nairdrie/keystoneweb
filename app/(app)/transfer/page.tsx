@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth/context';
 import { Check, Loader2 } from 'lucide-react';
 import SignUpModal from '@/app/components/SignUpModal';
 import PlanChangeModal from '@/app/components/billing/PlanChangeModal';
+import { PLANS } from '@/lib/plans';
 
 interface TransferDetails {
   transferId: string;
@@ -22,17 +23,11 @@ interface TransferDetails {
 type TransferStep = 'loading' | 'error' | 'details' | 'auth' | 'accepting' | 'plan-selection' | 'complete';
 
 const STRIPE_PRICES = {
-  basic: {
-    monthly: 'price_1TCZSU9e8C5naDN47tc8rB74',
-    yearly: 'price_1TCZSm9e8C5naDN4d8Zctb6D',
-  },
-  pro: {
-    monthly: 'price_1TCZRk9e8C5naDN44O78PCfh',
-    yearly: 'price_1TCZRS9e8C5naDN4LtllOW7G',
-  },
+  basic: { monthly: PLANS.basic.stripe.monthly, yearly: PLANS.basic.stripe.yearly },
+  pro: { monthly: PLANS.pro.stripe.monthly, yearly: PLANS.pro.stripe.yearly },
 };
-const MONTHLY_PRICES = { basic: 30, pro: 60 };
-const YEARLY_PRICES = { basic: 15, pro: 30 };
+const MONTHLY_PRICES = { basic: PLANS.basic.monthlyPrice, pro: PLANS.pro.monthlyPrice };
+const YEARLY_PRICES = { basic: PLANS.basic.yearlyPrice, pro: PLANS.pro.yearlyPrice };
 
 // ─── Plan selection step ────────────────────────────────────────────────────
 

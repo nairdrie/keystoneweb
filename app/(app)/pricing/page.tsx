@@ -8,20 +8,14 @@ import { Check, Loader2, ChevronDown, ArrowRight, Sparkles } from 'lucide-react'
 import Header from '../../components/Header';
 import MarketingFooter from '@/app/components/MarketingFooter';
 import PlanChangeModal from '@/app/components/billing/PlanChangeModal';
+import { PLANS } from '@/lib/plans';
 
 const STRIPE_PRICES = {
-  basic: {
-    monthly: 'price_1TH93Y9e8C5naDN4tlQtEYaM', // $25/mo
-    yearly: 'price_1TCZSm9e8C5naDN4d8Zctb6D',  // $15/mo ($180/yr)
-  },
-  pro: {
-    monthly: 'price_1TH92v9e8C5naDN4lr3kV5P3', // $50/mo
-    yearly: 'price_1TCZRS9e8C5naDN4LtllOW7G',  // $30/mo ($360/yr)
-  },
+  basic: { monthly: PLANS.basic.stripe.monthly, yearly: PLANS.basic.stripe.yearly },
+  pro: { monthly: PLANS.pro.stripe.monthly, yearly: PLANS.pro.stripe.yearly },
 };
-
-const MONTHLY_PRICES = { basic: 25, pro: 50 };
-const YEARLY_PRICES = { basic: 15, pro: 30 };
+const MONTHLY_PRICES = { basic: PLANS.basic.monthlyPrice, pro: PLANS.pro.monthlyPrice };
+const YEARLY_PRICES = { basic: PLANS.basic.yearlyPrice, pro: PLANS.pro.yearlyPrice };
 
 interface CheckoutData {
   siteId?: string;
