@@ -7,7 +7,7 @@ import { Check, Eye, Handshake, Rocket } from 'lucide-react';
 export const metadata: Metadata = {
   title: 'Launch Service — We build your site for you | Keystone',
   description:
-    'Done-for-you Keystone website setup. Tell us about your business, we build it, you preview, then pay. Starting at $399.',
+    'Done-for-you Keystone website setup. Tell us about your business, we build it, you preview, then pay. Free intake call and custom quote.',
 };
 
 const INCLUDED = [
@@ -51,9 +51,9 @@ export default function LaunchServicePage() {
             build your site, and you&apos;ll see it before any money changes hands.
           </p>
           <p className="mt-6 text-sm text-slate-500">
-            Starting at <span className="font-bold text-slate-900">$399 one-time</span>{' '}
-            + your Basic or Pro subscription. Final price depends on scope —
-            quoted on the intake call.
+            <span className="font-bold text-slate-900">Every project gets a custom quote.</span>{' '}
+            We&apos;ll price your one-time setup fee on the free intake call. Your
+            Basic or Pro subscription is separate.
           </p>
         </div>
       </section>
@@ -91,7 +91,7 @@ export default function LaunchServicePage() {
           </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-3xl p-8">
-            <h2 className="text-xl font-black text-slate-900 mb-5">Needs a custom quote</h2>
+            <h2 className="text-xl font-black text-slate-900 mb-5">Bigger projects</h2>
             <p className="text-sm text-slate-600 mb-4">
               Some projects go beyond the standard Launch scope. That&apos;s fine — we&apos;ll
               talk it through on the intake call and tailor a quote. Your subscription
