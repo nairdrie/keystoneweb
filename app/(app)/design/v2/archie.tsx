@@ -8,13 +8,15 @@
  *   stop and undo. Lives in the editor so closing the popover loses nothing.
  * - <ArchiePopover>: placed beside a spot the owner clicked that they can't
  *   edit themselves (anchored), or under "Ask for a change" (docked, with the
- *   recent history).
+ *   recent history). On phones it's a sheet above the keyboard, and tapping
+ *   something else on the page points it there without losing what's typed.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUp, ImagePlus, Loader2, RotateCcw, Square, X } from 'lucide-react';
 import ArchieAIIcon from '@/app/components/ArchieAIIcon';
 import { isImageFile, shrinkImage } from './shrink-image';
+import { useCover, usePhoneUi } from './mobile-ui';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -256,7 +258,8 @@ export default function ArchiePopover({
   onClose: () => void;
   onAskTeam: () => void;
 }) {
-  const docked = !open.rect;
+  const { phone, keyboard, height } = usePhoneUi();
+  const docked = phone ? !open.target : !open.rect;
   // Remounted per clicked spot (key), so each spot starts its own thread.
   const [input, setInput] = useState('');
   const [target, setTarget] = useState<ArchieTarget | null>(() => (open.target ? { ...open.target, label: describeTarget(open.target, sectionName) } : null));
@@ -271,7 +274,19 @@ export default function ArchiePopover({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setTimeout(() => inputRef.current?.focus(), 30); }, []);
+  useCover('archie', cardRef, phone);
+  useEffect(() => { if (!phone) setTimeout(() => inputRef.current?.focus(), 30); }, [phone]);
+  // iOS only opens the keyboard for focus that happens during the tap itself.
+  useLayoutEffect(() => { if (phone) inputRef.current?.focus({ preventScroll: true }); }, [phone]);
+  // Phone: a tap elsewhere on the page re-aims this request.
+  const aimed = useRef(open.target);
+  useEffect(() => {
+    if (!phone || aimed.current === open.target) return;
+    aimed.current = open.target;
+    setTarget(open.target ? { ...open.target, label: describeTarget(open.target, sectionName) } : null);
+    setThreadIds([]);
+  }, [phone, open.target, sectionName]);
+  const refocus = () => { if (!phone) setTimeout(() => inputRef.current?.focus(), 30); };
 
   // Docked: the recent history. Anchored: this spot's thread, plus anything still running.
   const shown = useMemo(
@@ -305,14 +320,14 @@ export default function ArchiePopover({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     const onDown = (e: MouseEvent) => {
-      if (input.trim() || attachments.length || cardRef.current?.contains(e.target as Node)) return;
+      if (phone || input.trim() || attachments.length || cardRef.current?.contains(e.target as Node)) return;
       if ((e.target as HTMLElement | null)?.closest?.('[data-archie-trigger]')) return;
       onClose();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown); };
-  }, [input, attachments.length, onClose]);
+  }, [input, attachments.length, onClose, phone]);
 
   // Revoke thumbnail object URLs when the popover goes away.
   const attachmentsRef = useRef(attachments);
@@ -333,8 +348,9 @@ export default function ArchiePopover({
         (e: Error) => setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error', error: e.message || 'Upload failed' } : x))),
       );
     }
-    setTimeout(() => inputRef.current?.focus(), 30);
-  }, [api]);
+    refocus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, phone]);
 
   const removeAttachment = (id: string) => setAttachments((a) => {
     const gone = a.find((x) => x.id === id);
@@ -354,24 +370,28 @@ export default function ArchiePopover({
     setInput('');
     setAttachments([]);
     setNotice(null);
+    if (phone) inputRef.current?.blur(); // keyboard away: the page is what matters now
     const r = await api.send(prompt, target, pageSlug, ready);
     if (r.runId) setThreadIds((ids) => [...ids, r.runId!]);
     if (r.error) { setNotice({ text: r.error, upgrade: r.upgrade }); setInput(typed); setAttachments(sent); }
     else for (const a of sent) URL.revokeObjectURL(a.preview);
-    setTimeout(() => inputRef.current?.focus(), 30);
-  }, [api, attachments, input, pageSlug, ready, target, uploading]);
+    refocus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, attachments, input, pageSlug, phone, ready, target, uploading]);
 
   const activeId = api.live?.id || api.running?.id || null;
   const placeholder = api.busy
     ? 'Archie is working on your last request…'
     : shown.length ? 'Anything else?' : target ? 'What would you like to change here?' : 'What would you like to change?';
 
-  if (!pos) return null;
+  if (!pos && !phone) return null;
+  const sendSize = phone ? 'bottom-2.5 flex w-11 items-center justify-center [&>svg]:h-5 [&>svg]:w-5' : 'bottom-2.5 p-1.5';
+  const small = phone ? 'text-[15px]' : 'text-[12.5px]';
   return (
     <div
       ref={cardRef}
-      className="fixed z-[110] animate-in fade-in zoom-in-95"
-      style={{ left: pos.left, top: pos.top, width: CARD_W }}
+      className={phone ? 'ks-sheet fixed inset-x-0 z-[110]' : 'fixed z-[110] animate-in fade-in zoom-in-95'}
+      style={phone ? { bottom: keyboard } : { left: pos!.left, top: pos!.top, width: CARD_W }}
       role="dialog"
       aria-label="Ask Archie"
       onDragEnter={(e) => { if (!api.busy && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
@@ -381,8 +401,12 @@ export default function ArchiePopover({
     >
       {/* Archie peeks out from behind the left edge of the card. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/assets/archie.png" alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute top-1 -left-[50px] w-[58px] select-none drop-shadow-sm" />
-      <div className="relative flex flex-col overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-2xl ring-1 ring-black/5" style={{ maxHeight: pos.maxHeight }}>
+      <img src="/assets/archie.png" alt="" aria-hidden="true" draggable={false} className={`pointer-events-none absolute select-none drop-shadow-sm ${phone ? '-top-9 right-14 w-11' : 'top-1 -left-[50px] w-[58px]'}`} />
+      <div
+        className={`relative flex flex-col overflow-hidden border border-violet-100 bg-white shadow-2xl ring-1 ring-black/5 ${phone ? 'rounded-t-2xl' : 'rounded-2xl'}`}
+        // Phones: leave room above to see the spot being changed.
+        style={phone ? { maxHeight: Math.round(height * (keyboard ? 0.7 : 0.5)), paddingBottom: keyboard ? 0 : 'env(safe-area-inset-bottom, 0px)' } : { maxHeight: pos!.maxHeight }}
+      >
         {dragging && (
           <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-violet-400 bg-violet-50/90 text-[12.5px] font-semibold text-violet-700">
             <ImagePlus className="h-6 w-6" /> Drop images for Archie
@@ -396,20 +420,20 @@ export default function ArchiePopover({
             <span className="flex min-w-0 items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-violet-700 ring-1 ring-violet-200">
               <span className="truncate">{target.label}</span>
               {!threadIds.length && !api.live && (
-                <button onClick={() => setTarget(null)} className="shrink-0 text-violet-400 hover:text-violet-700" aria-label="Don't point at this spot">
-                  <X className="h-3 w-3" />
+                <button onClick={() => setTarget(null)} className="ks-tight flex shrink-0 items-center justify-center text-violet-400 hover:text-violet-700" aria-label="Don't point at this spot">
+                  <X className={phone ? 'h-4 w-4' : 'h-3 w-3'} />
                 </button>
               )}
             </span>
           )}
-          <button onClick={onClose} className="ml-auto rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Close">
-            <X className="h-3.5 w-3.5" />
+          <button onClick={onClose} className={`ml-auto shrink-0 rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 ${phone ? '-my-1.5 -mr-2 flex w-11 items-center justify-center' : ''}`} aria-label="Close">
+            <X className={phone ? 'h-5 w-5' : 'h-3.5 w-3.5'} />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
-          {!shown.length && !api.live && (
-            <p className="text-[12px] leading-relaxed text-slate-500">
+        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-3" hidden={!!(phone && keyboard && !shown.length && !api.live && !notice)}>
+          {!shown.length && !api.live && !(phone && keyboard) && (
+            <p className={`${phone ? 'text-sm' : 'text-[12px]'} leading-relaxed text-slate-500`}>
               {target
                 ? "Tell me what you'd like — new colours, a different shape, move it, remove it — and I'll redesign it."
                 : "Hi, I'm Archie! Tell me what you'd like changed — layouts, colours, new sections, anything — and I'll do it."}
@@ -424,13 +448,13 @@ export default function ArchiePopover({
                   </span>
                 )}
                 <SentImages images={r.images} />
-                <div className="max-w-[88%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-violet-600 px-3 py-2 text-[12.5px] leading-relaxed text-white">{r.prompt}</div>
+                <div className={`max-w-[88%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-violet-600 px-3 py-2 ${small} leading-relaxed text-white`}>{r.prompt}</div>
               </div>
               <div className="flex flex-col items-start">
                 {r.status === 'running' ? (
                   <Working text={r.progress || 'Working on it…'} onStop={() => void api.stop(r.id)} />
                 ) : (
-                  <div className={`max-w-[88%] whitespace-pre-wrap rounded-xl rounded-bl-sm px-3 py-2 text-[12.5px] leading-relaxed ${
+                  <div className={`max-w-[88%] whitespace-pre-wrap rounded-xl rounded-bl-sm px-3 py-2 ${small} leading-relaxed ${
                     r.status === 'error' ? 'border border-red-200 bg-red-50 text-red-700' : r.status === 'stopped' ? 'bg-slate-50 text-slate-500 ring-1 ring-slate-200' : 'bg-slate-100 text-slate-800'
                   }`}>
                     {r.reply || (r.status === 'stopped' ? 'Stopped.' : 'Done.')}
@@ -453,7 +477,7 @@ export default function ArchiePopover({
             <div className="space-y-1.5">
               <div className="flex flex-col items-end">
                 <SentImages images={api.live.images} />
-                <div className="max-w-[88%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-violet-600 px-3 py-2 text-[12.5px] leading-relaxed text-white">{api.live.prompt}</div>
+                <div className={`max-w-[88%] whitespace-pre-wrap rounded-xl rounded-br-sm bg-violet-600 px-3 py-2 ${small} leading-relaxed text-white`}>{api.live.prompt}</div>
               </div>
               <Working text={api.live.progress} onStop={() => void api.stop(api.live?.id || null)} />
             </div>
@@ -496,30 +520,30 @@ export default function ArchiePopover({
               placeholder={placeholder}
               rows={2}
               disabled={api.busy}
-              className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 pl-9 pr-10 text-[12.5px] text-slate-800 placeholder-slate-400 focus:border-violet-300 focus:outline-none focus:ring-2 focus:ring-violet-200 disabled:opacity-60"
+              className={`w-full resize-none rounded-xl border border-slate-200 bg-slate-50 py-2 ${phone ? 'pl-11 pr-14' : 'px-3 pl-9 pr-10 text-[12.5px]'} text-slate-800 placeholder-slate-400 focus:border-violet-300 focus:outline-none focus:ring-2 focus:ring-violet-200 disabled:opacity-60`}
             />
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={api.busy || attachments.length >= MAX_IMAGES}
-              className="absolute bottom-2.5 left-2 rounded-lg p-1 text-slate-400 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-30"
+              className={`absolute rounded-lg text-slate-400 ${phone ? 'bottom-2 left-0 flex w-11 items-center justify-center' : 'bottom-2.5 left-2 p-1'} hover:bg-violet-50 hover:text-violet-700 disabled:opacity-30`}
               title="Attach images (or paste / drop them here)"
               aria-label="Attach images"
             >
-              <ImagePlus className="h-4 w-4" />
+              <ImagePlus className={phone ? 'h-5 w-5' : 'h-4 w-4'} />
             </button>
             {api.busy ? (
-              <button type="button" onClick={() => void api.stop(activeId)} className="absolute bottom-2.5 right-2 rounded-lg bg-slate-700 p-1.5 text-white hover:bg-slate-800" title="Stop Archie">
+              <button type="button" onClick={() => void api.stop(activeId)} className={`absolute right-2 rounded-lg bg-slate-700 text-white hover:bg-slate-800 ${sendSize}`} title="Stop Archie" aria-label="Stop Archie">
                 <Square className="h-3 w-3 fill-current" />
               </button>
             ) : (
-              <button type="submit" disabled={(!input.trim() && !ready.length) || uploading} title={uploading ? 'Waiting for images to upload' : undefined} className="absolute bottom-2.5 right-2 rounded-lg bg-violet-600 p-1.5 text-white hover:bg-violet-700 disabled:opacity-30" aria-label="Send">
+              <button type="submit" disabled={(!input.trim() && !ready.length) || uploading} title={uploading ? 'Waiting for images to upload' : undefined} className={`absolute right-2 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-30 ${sendSize}`} aria-label="Send">
                 <ArrowUp className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
-          <div className="mt-1.5 flex items-center justify-between px-1 text-[10.5px] text-slate-400">
+          <div className={`mt-1.5 items-center justify-between px-1 ${phone && keyboard ? 'hidden' : 'flex'} ${phone ? 'text-xs' : 'text-[10.5px]'} text-slate-400`}>
             <span>{api.busy ? 'You can close this — Archie keeps going.' : 'Changes show up right away.'}</span>
             <button type="button" onClick={onAskTeam} className="font-medium hover:text-slate-600">Ask a human</button>
           </div>

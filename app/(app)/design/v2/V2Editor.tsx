@@ -7,8 +7,11 @@
  * agent CSS/JS can't reach this window. Clicking text edits it in place;
  * images, links and list items open small dialogs. Everything saves
  * immediately through /api/v2/editor, with restore points in History.
+ *
+ * Phones get their own layout (mobile-shell.tsx) around the same canvas,
+ * dialogs and saving; see `phone` below.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -17,16 +20,18 @@ import {
 import KeystoneLogo from '@/app/components/KeystoneLogo';
 import { hasPaidAccess } from '@/lib/subscription/access';
 import { editorOp, EditorApiError, loadEditorState, pagePath, type EditorState, type FieldInfo, type PublishStatus } from './api';
-import { BrandPanel, BusinessPanel, PagesPanel, type PanelActions, type RemoveKind } from './panels';
+import { BrandPanel, BusinessPanel, PagesPanel, type BusinessField, type PanelActions, type RemoveKind } from './panels';
 import { AddSectionModal, ChangeRequestModal, HistoryModal, LinkModal, MediaModal, SectionContentModal, SharePreviewModal } from './modals';
 import ArchiePopover, { useArchie, type ArchieOpen } from './archie';
 import SiteSwitcher from './site-switcher';
+import { PhoneContext, PHONE_CSS, Sheet, useCovers, useIsPhone, useNoFocusZoom, useVisible, type PhoneUi } from './mobile-ui';
+import { PhoneHeader, PreviewBar, SiteBar, TargetBar, type CanvasTarget, type PanelTab, type TargetActions } from './mobile-shell';
 import ArchieAIIcon from '@/app/components/ArchieAIIcon';
 import EditorLoadingScreen from '@/app/components/EditorLoadingScreen';
 
 type Obj = Record<string, unknown>;
 type Device = 'desktop' | 'tablet' | 'mobile';
-type Tab = 'brand' | 'pages' | 'business';
+type Tab = PanelTab;
 type SectionAction = 'add' | 'move' | 'duplicate' | 'remove' | 'hide' | 'show';
 
 interface Toast { id: number; text: string; tone: 'ok' | 'warn' | 'error'; action?: { label: string; run: () => void } }
@@ -42,6 +47,12 @@ interface PickState {
 const DEVICE_WIDTH: Record<Device, string> = { desktop: '100%', tablet: '820px', mobile: '390px' };
 /** Canvas links are signed for 12 hours; reuse them for 6 so the canvas URL stays put. */
 const CANVAS_LINK_REUSE_MS = 6 * 3600 * 1000;
+
+/** Page bindings the owner can tap → the business detail behind them. */
+const BUSINESS_FIELD: Record<string, BusinessField> = {
+  '@site.name': 'name', '@business.name': 'name', '@business.phone': 'phone', '@business.email': 'email', '@business.address': 'streetAddress', '@business.hours': 'hours',
+};
+const PANEL_TITLE: Record<Tab, string> = { brand: 'Brand', pages: 'Pages', business: 'Business' };
 
 interface CanvasFrame { key: number; src: string }
 
@@ -60,7 +71,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
   const [showRequest, setShowRequest] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [addAt, setAddAt] = useState<number | null>(null);
-  const [contentOf, setContentOf] = useState<string | null>(null);
+  const [contentOf, setContentOf] = useState<{ instance: string; item?: { path: string; index: number } } | null>(null);
   const [archie, setArchie] = useState<ArchieOpen | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -68,6 +79,18 @@ export default function V2Editor({ siteId }: { siteId: string }) {
   const stateRef = useRef<EditorState | null>(null);
   const scrollY = useRef(0);
   const canvasIssuedAt = useRef(0);
+
+  // ── Phone layout ──────────────────────────────────────────────────────────
+  const phone = useIsPhone();
+  const [sheet, setSheet] = useState<{ tab: Tab; focus?: BusinessField } | null>(null);
+  const [target, setTarget] = useState<CanvasTarget | null>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const visible = useVisible(shellRef, phone && !!state);
+  const [cover, setCover] = useCovers();
+  useNoFocusZoom(phone);
+  /** Unsaved typing in the open settings sheet. */
+  const sheetDirty = useRef(false);
+  const onSheetDirty = useCallback((dirty: boolean) => { sheetDirty.current = dirty; }, []);
 
   // ── Canvas frames ─────────────────────────────────────────────────────────
   // The visible canvas is never torn down to show a change. A new render loads
@@ -92,6 +115,34 @@ export default function V2Editor({ siteId }: { siteId: string }) {
   /** Apply an edit to the visible canvas right away (the save runs in the background). */
   const applyInCanvas = useCallback((change: Obj) => {
     iframeRef.current?.contentWindow?.postMessage({ type: 'ks:apply', change }, '*');
+  }, [iframeRef]);
+
+  // Colours and fonts being tried in Brand. A saved change keeps showing until
+  // the re-rendered page takes over, so it never flashes back to the old look.
+  const themeVars = useRef<Record<string, { value: string; font?: string }>>({});
+  const themeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const sendTheme = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: 'ks:theme', vars: themeVars.current }, '*');
+  }, [iframeRef]);
+  const previewTheme = useCallback((vars: Record<string, { value: string; font?: string }>) => {
+    clearTimeout(themeTimer.current);
+    const had = Object.keys(themeVars.current).length > 0;
+    themeVars.current = vars;
+    if (Object.keys(vars).length) sendTheme();
+    else if (had) themeTimer.current = setTimeout(sendTheme, 6000);
+  }, [sendTheme]);
+
+  /** Close the settings sheet; false if the owner chose to keep their unsaved typing. */
+  const closeSheet = useCallback((): boolean => {
+    if (sheetDirty.current && !confirm('You have changes you haven’t saved. Close without saving?')) return false;
+    if (sheetDirty.current) { clearTimeout(themeTimer.current); themeVars.current = {}; sendTheme(); }
+    sheetDirty.current = false;
+    setSheet(null);
+    return true;
+  }, [sendTheme]);
+  const clearTarget = useCallback(() => {
+    setTarget(null);
+    iframeRef.current?.contentWindow?.postMessage({ type: 'ks:unpick' }, '*');
   }, [iframeRef]);
 
   const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
@@ -156,7 +207,34 @@ export default function V2Editor({ siteId }: { siteId: string }) {
     setArchie(null);
     iframeRef.current?.contentWindow?.postMessage({ type: 'ks:ask-clear' }, '*');
   }, [iframeRef]);
-  useEffect(() => { setArchie(null); }, [pageId, mode]);
+  useEffect(() => { setArchie(null); setTarget(null); }, [pageId, mode, phone]);
+
+  // Phone: while a settings sheet is open a tap on the page only closes it; while
+  // Archie is open it picks what he should look at.
+  const tapMode = sheet ? 'dismiss' : archie ? 'point' : 'edit';
+  useEffect(() => {
+    if (phone) iframeRef.current?.contentWindow?.postMessage({ type: 'ks:taps', mode: tapMode }, '*');
+  }, [phone, tapMode, iframeRef, frames.active?.key]);
+  // Phone: tell the canvas how much of it the keyboard and sheets cover, so it can
+  // keep the caret or the selected part in what's left.
+  const sendInset = useCallback(() => {
+    const frame = iframeRef.current?.getBoundingClientRect();
+    const shell = shellRef.current?.getBoundingClientRect();
+    if (!phone || !frame || !shell) return;
+    const keyboard = visible?.keyboard || 0;
+    iframeRef.current?.contentWindow?.postMessage({
+      type: 'ks:inset',
+      bottom: Math.max(0, frame.bottom - (shell.bottom - keyboard - cover)),
+      top: Math.max(0, (visible?.top || 0) - frame.top),
+    }, '*');
+  }, [phone, visible, cover, iframeRef]);
+  useLayoutEffect(() => { sendInset(); }, [sendInset, frames.active?.key]);
+  // Account banners (failed payment, managing a client's site) sit above the editor.
+  const ready = !!state;
+  useLayoutEffect(() => {
+    const el = shellRef.current;
+    if (phone && ready && el) el.style.setProperty('--ks-shell-top', `${Math.round(el.getBoundingClientRect().top + window.scrollY)}px`);
+  }, [phone, ready]);
 
   // Edits run one at a time: each is a read-modify-write on the server, so
   // overlapping clicks (hide, then move) must not race each other.
@@ -318,16 +396,25 @@ export default function V2Editor({ siteId }: { siteId: string }) {
     return run(send, { canvas: false, success });
   }, [applyInCanvas, page, run, siteId]);
 
+  const confirmRemoveSection = useCallback((instance: string): boolean => {
+    const inst = page?.sections.find((s) => s.id === instance);
+    const name = state?.sections.find((s) => s.key === inst?.section)?.name;
+    return confirm(`Delete the ${name ? `“${name}” ` : ''}section from this page? You can bring it back from History.`);
+  }, [page, state]);
+
   // ── Messages from the canvas ──────────────────────────────────────────────
   useEffect(() => {
     const init = (win: Window) => {
       win.postMessage({ type: 'ks:scrollTo', y: scrollY.current }, '*');
       win.postMessage({
         type: 'ks:meta',
+        compact: phone,
         names: Object.fromEntries((state?.sections || []).map((s) => [s.key, s.name])),
         colors: (state?.theme.tokens || []).filter((t) => t.type === 'color').map((t) => ({ name: t.name, label: t.label || t.name })),
       }, '*');
-      if (selected) win.postMessage({ type: 'ks:highlight', instance: selected }, '*');
+      if (Object.keys(themeVars.current).length) win.postMessage({ type: 'ks:theme', vars: themeVars.current }, '*');
+      if (phone) win.postMessage({ type: 'ks:taps', mode: tapMode }, '*');
+      else if (selected) win.postMessage({ type: 'ks:highlight', instance: selected }, '*');
     };
     const onMessage = (e: MessageEvent) => {
       const d = e.data || {};
@@ -338,6 +425,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
       if (pending && pendingWin && e.source === pendingWin) {
         if (d.type === 'ready') {
           init(pendingWin);
+          setTarget(null); // what was selected belongs to the old render
           requestAnimationFrame(() => requestAnimationFrame(() => promote(pending.key)));
         }
         return;
@@ -346,6 +434,23 @@ export default function V2Editor({ siteId }: { siteId: string }) {
       switch (d.type) {
         case 'ready':
           init(iframeRef.current.contentWindow!);
+          break;
+        // Phone: something on the page was tapped (or the selection moved, changed or went away).
+        case 'target':
+          if (!d.kind) { setTarget(null); break; }
+          setTarget(d as CanvasTarget);
+          setSelected(d.instance);
+          if (!d.refresh) setArchie((a) => (a ? { ...a, target: d.ask } : a));
+          break;
+        case 'target-ask':
+          setArchie({ rect: null, point: null, target: d.target || null, key: Date.now() });
+          break;
+        case 'dismiss':
+          closeSheet();
+          break;
+        case 'editing':
+          // iOS can leave the page panned after the keyboard closes.
+          if (!d.on) setTimeout(() => window.scrollTo(0, 0), 50);
           break;
         case 'reload':
           // The canvas couldn't show a change in place: re-render once saves finish.
@@ -386,11 +491,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
         case 'section': {
           const action = String(d.action) as SectionAction;
           if (!['move', 'duplicate', 'remove', 'hide', 'show'].includes(action)) break;
-          if (action === 'remove') {
-            const inst = page?.sections.find((s) => s.id === d.instance);
-            const name = state?.sections.find((s) => s.key === inst?.section)?.name;
-            if (!confirm(`Delete the ${name ? `“${name}” ` : ''}section from this page? You can bring it back from History.`)) break;
-          }
+          if (action === 'remove' && !confirmRemoveSection(d.instance)) break;
           void sectionAction(action, d.instance, action === 'move' ? { to: Number(d.to) } : undefined);
           break;
         }
@@ -410,7 +511,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
           break;
         }
         case 'section-content':
-          if (state?.content.some((c) => c.instance === d.instance)) setContentOf(d.instance);
+          if (state?.content.some((c) => c.instance === d.instance)) setContentOf({ instance: d.instance });
           break;
         case 'add-section':
           setAddAt(Math.max(0, Number(d.index) || 0));
@@ -431,6 +532,10 @@ export default function V2Editor({ siteId }: { siteId: string }) {
           void actions.listOp(d.instance, d.path, d.op, d.index, d.to);
           break;
         case 'global':
+          if (phone) {
+            setSheet(d.binding === '@site.logo' ? { tab: 'brand' } : { tab: 'business', focus: BUSINESS_FIELD[d.binding] });
+            break;
+          }
           setTab(d.binding === '@site.logo' ? 'brand' : 'business');
           toast(d.binding === '@site.logo' ? 'Change your logo in Brand.' : 'This comes from your business info — change it once here and it updates everywhere.');
           break;
@@ -458,7 +563,9 @@ export default function V2Editor({ siteId }: { siteId: string }) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [actions, applyInCanvas, fieldAt, iframeRef, page, promote, removePart, run, saveContent, sectionAction, selected, siteId, state, toast, valueAt]);
+  }, [actions, applyInCanvas, closeSheet, confirmRemoveSection, fieldAt, iframeRef, page, phone, promote, removePart, run, saveContent, sectionAction, selected, siteId, state, tapMode, toast, valueAt]);
+  // Rotated or resized across the breakpoint: the page is still loaded, so switch it over.
+  useEffect(() => { iframeRef.current?.contentWindow?.postMessage({ type: 'ks:compact', on: phone }, '*'); }, [phone, iframeRef]);
 
   // ── Publish (same flow as the classic editor) ─────────────────────────────
   const publish = async () => {
@@ -530,145 +637,84 @@ export default function V2Editor({ siteId }: { siteId: string }) {
   const adminHref = `/admin?siteId=${encodeURIComponent(siteId)}`;
   const settingsHref = `/admin/settings?siteId=${encodeURIComponent(siteId)}`;
 
-  return (
-    <div className="flex h-screen flex-col bg-slate-100">
-      {/* Top bar */}
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3">
-        <a href={adminHref} onClick={(e) => void leaveTo(e, adminHref)} className="shrink-0" aria-label="Back to admin">
-          <KeystoneLogo href={undefined} size="md" showText={false} />
-        </a>
-        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-slate-100 p-0.5">
-          <span className="flex select-none items-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 shadow-sm">
-            <Paintbrush className="h-3 w-3" /> Design
-          </span>
-          <a
-            href={adminHref}
-            onClick={(e) => void leaveTo(e, adminHref)}
-            className="flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-800"
-          >
-            <LayoutDashboard className="h-3 w-3" /> Admin
-          </a>
-        </div>
-        <SiteSwitcher
-          siteId={siteId}
-          title={state.site.title}
-          subtitle={state.site.isPublished && state.site.domain ? state.site.domain : 'Not published yet'}
-          onSwitch={(href) => void navigateAway(href)}
+  // ── Pieces shared by both layouts ─────────────────────────────────────────
+  const publishButton = upToDate ? (
+    <button disabled className="flex cursor-default items-center shrink-0 gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-sm font-semibold text-slate-400" title="Your live site matches this draft. Make a change to publish again.">
+      <CheckCircle2 className="h-4 w-4" /> Published
+    </button>
+  ) : (
+    <button onClick={() => void publish()} disabled={publishing} className="flex items-center shrink-0 gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50" title={state.site.isPublished ? 'You have changes that aren’t on your live site yet' : undefined}>
+      {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />} Publish
+    </button>
+  );
+
+  const openPage = (id: string) => { setPageId(id); scrollY.current = 0; setSelected(null); };
+
+  const panel = (which: Tab) => (which === 'pages' ? (
+    <PagesPanel
+      state={state}
+      onDirty={phone ? onSheetDirty : undefined}
+      currentId={page.id}
+      onOpen={openPage}
+      onUpdate={(id, patch) => run(() => editorOp(siteId, 'page.update', { page: id, patch }), { success: 'Page saved' })}
+      onAdd={async ({ title, copyFrom }) => {
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'page';
+        await run(async () => {
+          const r = await editorOp<{ page: { id: string } }>(siteId, 'page.add', { slug, title, copyFrom });
+          setPageId(r.page.id);
+        }, { success: 'Page added' });
+      }}
+      onDelete={(id) => run(() => editorOp(siteId, 'page.delete', { page: id }), { success: 'Page deleted' })}
+    />
+  ) : which === 'brand' ? (
+    <BrandPanel
+      state={state}
+      onPreview={phone ? previewTheme : undefined}
+      onDirty={phone ? onSheetDirty : undefined}
+      onSave={(overrides) => run(() => editorOp(siteId, 'brand', { overrides }), { success: 'Brand updated' })}
+      onLogo={() => setPick({ kind: 'image', instance: '@site', path: 'logo', field: { id: 'logo', type: 'image' }, current: { src: state.site.logo || '' } })}
+      onFavicon={() => setPick({ kind: 'image', instance: '@site', path: 'favicon', field: { id: 'favicon', type: 'image' }, current: { src: state.site.favicon || '' } })}
+      onFaviconReset={() => run(() => editorOp(siteId, 'business', { business: { favicon: null } }), { success: 'Favicon removed — your logo is used instead' })}
+    />
+  ) : (
+    <BusinessPanel
+      state={state}
+      focus={phone ? sheet?.focus : undefined}
+      onDirty={phone ? onSheetDirty : undefined}
+      onSave={(business) => run(() => editorOp(siteId, 'business', { business }), { success: 'Business info saved' })}
+    />
+  ));
+
+  const canvas = (
+    <>
+      {/* Always [active, pending] in this order: promoting the pending frame
+          only removes the old one, so the new iframe is never moved (moving reloads it). */}
+      {[frames.active, frames.pending].map((frame) => frame && (
+        <iframe
+          key={frame.key}
+          ref={(el) => { if (el) frameEls.current.set(frame.key, el); else frameEls.current.delete(frame.key); }}
+          src={frame.src}
+          title={frame === frames.active ? 'Your site' : 'Your site (updating)'}
+          aria-hidden={frame !== frames.active || undefined}
+          tabIndex={frame !== frames.active ? -1 : undefined}
+          onLoad={() => {
+            // Preview pages have no editor script to say "ready"; edit pages say it before load.
+            if (framesRef.current.pending?.key === frame.key) setTimeout(() => promote(frame.key), mode === 'edit' ? 1500 : 0);
+          }}
+          className={`absolute inset-0 h-full w-full border-0 ${frame === frames.active ? (frames.pending ? 'pointer-events-none' : '') : 'pointer-events-none invisible'}`}
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
         />
-        <span className={`flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-500 transition-opacity ${saving > 0 ? 'opacity-100' : 'opacity-0'}`} role="status" aria-live="polite">
-          <Loader2 className="h-3 w-3 animate-spin" /> {saving > 0 ? 'Saving…' : ''}
-        </span>
-
-        <div className="mx-auto flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-          {([['desktop', Monitor], ['tablet', Tablet], ['mobile', Smartphone]] as const).map(([d, Icon]) => (
-            <button key={d} onClick={() => setDevice(d)} className={`rounded-md p-1.5 ${device === d ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`} aria-label={`${d} view`}>
-              <Icon className="h-4 w-4" />
-            </button>
-          ))}
+      ))}
+      {frames.pending && (
+        <div className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-slate-900/85 px-2.5 py-1 text-[11px] font-medium text-white shadow">
+          <Loader2 className="h-3 w-3 animate-spin" /> Updating…
         </div>
+      )}
+    </>
+  );
 
-        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-sm font-medium">
-          <button onClick={() => setMode('edit')} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${mode === 'edit' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><PenLine className="h-3.5 w-3.5" /> Edit</button>
-          <button onClick={() => setMode('preview')} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${mode === 'preview' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><Eye className="h-3.5 w-3.5" /> Preview</button>
-        </div>
-        <button onClick={() => setShowHistory(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="History" aria-label="History"><History className="h-4 w-4" /></button>
-        <a href={settingsHref} onClick={(e) => void leaveTo(e, settingsHref)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Site settings: transfer, duplicate, delete" aria-label="Site settings"><Settings className="h-4 w-4" /></a>
-        <button
-          data-archie-trigger
-          onClick={() => { iframeRef.current?.contentWindow?.postMessage({ type: 'ks:ask-clear' }, '*'); setArchie((a) => (a && !a.rect ? null : { rect: null, point: null, target: null, key: Date.now() })); }}
-          className={`hidden items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium md:flex ${archie && !archie.rect ? 'bg-violet-50 text-violet-700' : 'text-slate-600 hover:bg-violet-50 hover:text-violet-700'}`}
-          title={archieApi.busy ? 'Archie is working on a change' : undefined}
-        >
-          {archieApi.busy ? <Loader2 className="h-4 w-4 animate-spin text-violet-500" /> : <ArchieAIIcon className="h-4 w-4" />}
-          {archieApi.busy ? 'Archie is working…' : 'Ask for a change'}
-        </button>
-        <button onClick={() => setShowShare(true)} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" title="Share a preview link without publishing">
-          <Share2 className="h-4 w-4" /> <span className="hidden lg:inline">Share</span>
-        </button>
-        {upToDate ? (
-          <button disabled className="flex cursor-default items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-sm font-semibold text-slate-400" title="Your live site matches this draft. Make a change to publish again.">
-            <CheckCircle2 className="h-4 w-4" /> Published
-          </button>
-        ) : (
-          <button onClick={() => void publish()} disabled={publishing} className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50" title={state.site.isPublished ? 'You have changes that aren’t on your live site yet' : undefined}>
-            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />} Publish
-          </button>
-        )}
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        {/* Sidebar */}
-        <aside className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
-          <nav className="grid grid-cols-3 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-            {([['brand', Palette, 'Brand'], ['pages', FileText, 'Pages'], ['business', Building2, 'Business']] as const).map(([t, Icon, label]) => (
-              <button key={t} onClick={() => setTab(t)} className={`flex flex-col items-center gap-1 py-2.5 ${tab === t ? 'border-b-2 border-blue-600 text-blue-700' : 'hover:text-slate-800'}`}>
-                <Icon className="h-4 w-4" />{label}
-              </button>
-            ))}
-          </nav>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {tab === 'pages' && (
-              <PagesPanel
-                state={state}
-                currentId={page.id}
-                onOpen={(id) => { setPageId(id); scrollY.current = 0; setSelected(null); }}
-                onUpdate={(id, patch) => run(() => editorOp(siteId, 'page.update', { page: id, patch }), { success: 'Page saved' })}
-                onAdd={async ({ title, copyFrom }) => {
-                  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'page';
-                  await run(async () => {
-                    const r = await editorOp<{ page: { id: string } }>(siteId, 'page.add', { slug, title, copyFrom });
-                    setPageId(r.page.id);
-                  }, { success: 'Page added' });
-                }}
-                onDelete={(id) => run(() => editorOp(siteId, 'page.delete', { page: id }), { success: 'Page deleted' })}
-              />
-            )}
-            {tab === 'brand' && (
-              <BrandPanel
-                state={state}
-                onSave={(overrides) => run(() => editorOp(siteId, 'brand', { overrides }), { success: 'Brand updated' })}
-                onLogo={() => setPick({ kind: 'image', instance: '@site', path: 'logo', field: { id: 'logo', type: 'image' }, current: { src: state.site.logo || '' } })}
-                onFavicon={() => setPick({ kind: 'image', instance: '@site', path: 'favicon', field: { id: 'favicon', type: 'image' }, current: { src: state.site.favicon || '' } })}
-                onFaviconReset={() => run(() => editorOp(siteId, 'business', { business: { favicon: null } }), { success: 'Favicon removed — your logo is used instead' })}
-              />
-            )}
-            {tab === 'business' && (
-              <BusinessPanel state={state} onSave={(business) => run(() => editorOp(siteId, 'business', { business }), { success: 'Business info saved' })} />
-            )}
-          </div>
-          <p className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Changes save automatically. Your live site updates when you publish.</p>
-        </aside>
-
-        {/* Canvas */}
-        <main className="min-w-0 flex-1 overflow-auto p-4">
-          <div className="relative mx-auto h-full overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-slate-200 transition-[width]" style={{ width: DEVICE_WIDTH[device], maxWidth: '100%' }}>
-            {/* Always [active, pending] in this order: promoting the pending frame
-                only removes the old one, so the new iframe is never moved (moving reloads it). */}
-            {[frames.active, frames.pending].map((frame) => frame && (
-              <iframe
-                key={frame.key}
-                ref={(el) => { if (el) frameEls.current.set(frame.key, el); else frameEls.current.delete(frame.key); }}
-                src={frame.src}
-                title={frame === frames.active ? 'Your site' : 'Your site (updating)'}
-                aria-hidden={frame !== frames.active || undefined}
-                tabIndex={frame !== frames.active ? -1 : undefined}
-                onLoad={() => {
-                  // Preview pages have no editor script to say "ready"; edit pages say it before load.
-                  if (framesRef.current.pending?.key === frame.key) setTimeout(() => promote(frame.key), mode === 'edit' ? 1500 : 0);
-                }}
-                className={`absolute inset-0 h-full w-full border-0 ${frame === frames.active ? (frames.pending ? 'pointer-events-none' : '') : 'pointer-events-none invisible'}`}
-                sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-              />
-            ))}
-            {frames.pending && (
-              <div className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-slate-900/85 px-2.5 py-1 text-[11px] font-medium text-white shadow">
-                <Loader2 className="h-3 w-3 animate-spin" /> Updating…
-              </div>
-            )}
-          </div>
-        </main>
-      </div>
-
+  const dialogs = (
+    <>
       {/* Dialogs */}
       {addAt !== null && (
         <AddSectionModal
@@ -688,10 +734,10 @@ export default function V2Editor({ siteId }: { siteId: string }) {
         />
       )}
       {contentOf && (() => {
-        const content = state.content.find((c) => c.instance === contentOf);
+        const content = state.content.find((c) => c.instance === contentOf.instance);
         if (!content) return null;
         const name = state.sections.find((s) => s.key === content.section)?.name || 'Section';
-        return <SectionContentModal name={name} content={content} actions={actions} onClose={() => setContentOf(null)} />;
+        return <SectionContentModal name={name} content={content} actions={actions} openItem={contentOf.item} onClose={() => setContentOf(null)} />;
       })()}
       {pick?.kind === 'image' && (
         <MediaModal
@@ -755,22 +801,175 @@ export default function V2Editor({ siteId }: { siteId: string }) {
           onSent={() => { setShowRequest(false); toast("Sent! We'll get back to you soon."); }}
         />
       )}
+    </>
+  );
 
-      <div className="pointer-events-none fixed bottom-4 left-1/2 z-[120] flex -translate-x-1/2 flex-col items-center gap-2">
-        {toasts.map((t) => (
-          <div key={t.id} role="status" className={`pointer-events-auto max-w-md rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${t.tone === 'error' ? 'bg-red-600 text-white' : t.tone === 'warn' ? 'bg-amber-500 text-white' : 'bg-slate-900 text-white'}`}>
-            {t.text}
-            {t.action && (
-              <button
-                onClick={() => { t.action!.run(); dismissToast(t.id); }}
-                className="ml-3 rounded-md bg-white/15 px-2 py-0.5 text-sm font-semibold text-white hover:bg-white/25"
-              >
-                {t.action.label}
+  const toastList = (
+    <div className={`pointer-events-none fixed left-1/2 z-[120] flex -translate-x-1/2 flex-col items-center gap-2 ${phone ? 'w-[calc(100%-1.5rem)]' : 'bottom-4'}`} style={phone ? { top: 'calc(4.25rem + env(safe-area-inset-top, 0px))' } : undefined}>
+      {/* Phones: just the latest (and the latest with a button), and taps go through to the site unless there's a button to press. */}
+      {(phone ? toasts.filter((t, i) => i === toasts.length - 1 || t === toasts.findLast((x) => x.action)) : toasts).map((t) => (
+        <div key={t.id} role="status" className={`${phone && !t.action ? '' : 'pointer-events-auto'} max-w-md rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${t.tone === 'error' ? 'bg-red-600 text-white' : t.tone === 'warn' ? 'bg-amber-500 text-white' : 'bg-slate-900 text-white'}`}>
+          {t.text}
+          {t.action && (
+            <button
+              onClick={() => { t.action!.run(); dismissToast(t.id); }}
+              className="ml-3 rounded-md bg-white/15 px-2 py-0.5 text-sm font-semibold text-white hover:bg-white/25"
+            >
+              {t.action.label}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
+  if (phone) {
+    const targetActions: TargetActions = {
+      ask: (t) => setArchie({ rect: null, point: null, target: t, key: Date.now() }),
+      editImage: (t) => setPick({ kind: 'image', instance: t.instance!, path: t.path!, field: fieldAt(t.instance!, t.path!) || { id: t.path!, type: t.kind === 'bg' ? 'bg' : 'image' }, current: t.current || {} }),
+      editLink: (t) => setPick({ kind: 'link', instance: t.instance!, path: t.path!, field: fieldAt(t.instance!, t.path!) || { id: t.path!, type: 'link' }, current: t.current || {} }),
+      editContent: (instance, item) => { if (state.content.some((c) => c.instance === instance)) setContentOf({ instance, item }); else toast('Nothing to edit in this section. Ask Archie to change it.'); },
+      remove: removePart,
+      list: (instance, path, op, index, to) => void actions.listOp(instance, path, op, index, to),
+      section: (action, instance, extra) => { if (action !== 'remove' || confirmRemoveSection(instance)) void sectionAction(action, instance, extra); },
+      addSection: (index) => setAddAt(index),
+    };
+    const ui: PhoneUi = {
+      phone: true,
+      keyboard: visible?.keyboard || 0,
+      height: visible ? visible.bottom - visible.top : window.innerHeight,
+      setCover,
+    };
+    const openSheet = (next: Tab) => { clearTarget(); setSheet({ tab: next }); };
+    return (
+      <PhoneContext.Provider value={ui}>
+        <style>{PHONE_CSS}</style>
+        {/* In the page's flow (below any account banner), exactly as tall as the screen that's left. */}
+        <div className="ks-phone flex flex-col bg-white" style={{ height: 'calc(100dvh - var(--ks-shell-top, 0px))' }} ref={shellRef}>
+          <PhoneHeader
+            siteId={siteId}
+            siteTitle={state.site.title}
+            pages={state.pages}
+            page={page}
+            adminHref={adminHref}
+            settingsHref={settingsHref}
+            saving={saving > 0}
+            preview={mode === 'preview'}
+            publishButton={publishButton}
+            onOpenPage={(id) => { if (closeSheet()) openPage(id); }}
+            onPageSettings={() => openSheet('pages')}
+            onPreview={(on) => { if (closeSheet()) setMode(on ? 'preview' : 'edit'); }}
+            onShare={() => setShowShare(true)}
+            onHistory={() => setShowHistory(true)}
+            onLeave={(href) => { if (closeSheet()) void navigateAway(href); }}
+          />
+          <main className="relative min-h-0 flex-1 overflow-hidden bg-white">{canvas}</main>
+          {mode === 'preview' ? (
+            <PreviewBar onExit={() => setMode('edit')} />
+          ) : target ? (
+            <TargetBar
+              target={target}
+              sectionName={state.sections.find((s) => s.key === target.section?.key)?.name}
+              sectionHidden={page.sections.find((s) => s.id === target.instance)?.hidden}
+              archieBusy={archieApi.busy}
+              actions={targetActions}
+              onClear={clearTarget}
+            />
+          ) : (
+            <SiteBar archieBusy={archieApi.busy} onTab={openSheet} onAsk={() => setArchie({ rect: null, point: null, target: null, key: Date.now() })} />
+          )}
+          {sheet && <Sheet key={sheet.tab} title={PANEL_TITLE[sheet.tab]} size="half" onClose={closeSheet}>{panel(sheet.tab)}</Sheet>}
+          {dialogs}
+          {toastList}
+        </div>
+      </PhoneContext.Provider>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-col bg-slate-100">
+      {/* Top bar */}
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3">
+        <a href={adminHref} onClick={(e) => void leaveTo(e, adminHref)} className="shrink-0" aria-label="Back to admin">
+          <KeystoneLogo href={undefined} size="md" showText={false} />
+        </a>
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-slate-100 p-0.5">
+          <span className="flex select-none items-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 shadow-sm">
+            <Paintbrush className="h-3 w-3" /> Design
+          </span>
+          <a
+            href={adminHref}
+            onClick={(e) => void leaveTo(e, adminHref)}
+            className="flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-800"
+          >
+            <LayoutDashboard className="h-3 w-3" /> Admin
+          </a>
+        </div>
+        <SiteSwitcher
+          siteId={siteId}
+          title={state.site.title}
+          subtitle={state.site.isPublished && state.site.domain ? state.site.domain : 'Not published yet'}
+          onSwitch={(href) => void navigateAway(href)}
+        />
+        <span className={`flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-500 transition-opacity ${saving > 0 ? 'opacity-100' : 'opacity-0'}`} role="status" aria-live="polite">
+          <Loader2 className="h-3 w-3 animate-spin" /> {saving > 0 ? 'Saving…' : ''}
+        </span>
+
+        <div className="mx-auto flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          {([['desktop', Monitor], ['tablet', Tablet], ['mobile', Smartphone]] as const).map(([d, Icon]) => (
+            <button key={d} onClick={() => setDevice(d)} className={`rounded-md p-1.5 ${device === d ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`} aria-label={`${d} view`}>
+              <Icon className="h-4 w-4" />
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-sm font-medium">
+          <button onClick={() => setMode('edit')} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${mode === 'edit' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><PenLine className="h-3.5 w-3.5" /> Edit</button>
+          <button onClick={() => setMode('preview')} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${mode === 'preview' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><Eye className="h-3.5 w-3.5" /> Preview</button>
+        </div>
+        <button onClick={() => setShowHistory(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="History" aria-label="History"><History className="h-4 w-4" /></button>
+        <a href={settingsHref} onClick={(e) => void leaveTo(e, settingsHref)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" title="Site settings: transfer, duplicate, delete" aria-label="Site settings"><Settings className="h-4 w-4" /></a>
+        <button
+          data-archie-trigger
+          onClick={() => { iframeRef.current?.contentWindow?.postMessage({ type: 'ks:ask-clear' }, '*'); setArchie((a) => (a && !a.rect ? null : { rect: null, point: null, target: null, key: Date.now() })); }}
+          className={`hidden items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium md:flex ${archie && !archie.rect ? 'bg-violet-50 text-violet-700' : 'text-slate-600 hover:bg-violet-50 hover:text-violet-700'}`}
+          title={archieApi.busy ? 'Archie is working on a change' : undefined}
+        >
+          {archieApi.busy ? <Loader2 className="h-4 w-4 animate-spin text-violet-500" /> : <ArchieAIIcon className="h-4 w-4" />}
+          {archieApi.busy ? 'Archie is working…' : 'Ask for a change'}
+        </button>
+        <button onClick={() => setShowShare(true)} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" title="Share a preview link without publishing">
+          <Share2 className="h-4 w-4" /> <span className="hidden lg:inline">Share</span>
+        </button>
+        {publishButton}
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Sidebar */}
+        <aside className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+          <nav className="grid grid-cols-3 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+            {([['brand', Palette, 'Brand'], ['pages', FileText, 'Pages'], ['business', Building2, 'Business']] as const).map(([t, Icon, label]) => (
+              <button key={t} onClick={() => setTab(t)} className={`flex flex-col items-center gap-1 py-2.5 ${tab === t ? 'border-b-2 border-blue-600 text-blue-700' : 'hover:text-slate-800'}`}>
+                <Icon className="h-4 w-4" />{label}
               </button>
-            )}
+            ))}
+          </nav>
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {panel(tab)}
           </div>
-        ))}
+          <p className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Changes save automatically. Your live site updates when you publish.</p>
+        </aside>
+
+        {/* Canvas */}
+        <main className="min-w-0 flex-1 overflow-auto p-4">
+          <div className="relative mx-auto h-full overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-slate-200 transition-[width]" style={{ width: DEVICE_WIDTH[device], maxWidth: '100%' }}>
+            {canvas}
+          </div>
+        </main>
       </div>
+
+      {dialogs}
+      {toastList}
     </div>
   );
 }

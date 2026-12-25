@@ -13,6 +13,8 @@
  *  - the site's theme colours (span style="color:var(--token)"),
  *  - links, and for richtext fields paragraphs, H2/H3, lists and quotes.
  * No free fonts, sizes or colours: those belong to the design (Archie changes them).
+ * On phones ("compact") the bar sits right above the keyboard, with the less common
+ * formatting behind "Aa", plus Ask Archie and Done.
  * The bar also has Remove, which takes the whole field off the page (undo in the editor).
  */
 import { DOMParser as PMDOMParser, DOMSerializer, Fragment, Schema, type MarkSpec, type MarkType, type Node as PMNode, type NodeSpec, type NodeType } from '@tiptap/pm/model';
@@ -33,12 +35,23 @@ export interface EditOptions {
   point?: { x: number; y: number } | null;
   /** Remove the whole field (a richtext field goes as one block); the caller ends editing. */
   onRemove?: () => void;
+  /** Phone editor: dock the bar at the bottom of what's visible instead of floating it by the text. */
+  compact?: boolean;
+  inset?: Inset;
+  onDone?: () => void;
+  onAsk?: () => void;
 }
+/** How much of the window is covered (bottom: keyboard) or panned out of view (top). */
+export interface Inset { top: number; bottom: number }
 export interface TextEditHandle {
   html(): string;
   changed(): boolean;
   destroy(): void;
   toolbar: HTMLElement;
+  /** Phone editor: the keyboard opened, closed or moved. */
+  setInset(inset: Inset): void;
+  /** Phone editor: scroll the caret into the visible part. */
+  reveal(): void;
 }
 
 const STYLE_TAGS = ['span', 'mark', 'em', 'strong', 'b', 'i', 'u', 's', 'small'];
@@ -269,6 +282,9 @@ const ICONS: Record<string, string> = {
   ol: '<path d="M10 6h11"/><path d="M10 12h11"/><path d="M10 18h11"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
   quote: '<path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  sparkle: '<path fill="currentColor" stroke="none" d="M11 3c0 5 1 6 9 9-8 3-9 4-9 9 0-5-1-6-9-9 8-3 9-4 9-9Z"/>',
   palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
 };
 const icon = (name: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -298,6 +314,18 @@ img.ProseMirror-separator{display:inline!important;border:none!important;margin:
 #ks-text-bar .ks-danger{color:#b91c1c}
 #ks-text-bar .ks-danger:hover{background:#fef2f2;color:#991b1b}
 #ks-text-bar .ks-hint{color:#64748b;font-weight:500;padding:0 4px}
+#ks-text-bar.ks-dock{left:0;right:0;max-width:none;border-radius:0;padding:4px 6px;gap:0;box-shadow:0 -1px 0 #e2e8f0,0 -6px 20px rgba(15,23,42,.1);flex-direction:column-reverse;align-items:stretch;flex-wrap:nowrap}
+#ks-text-bar.ks-dock .ks-main{display:flex;align-items:center;gap:2px}
+#ks-text-bar.ks-dock button{min-width:40px;height:44px;border-radius:9px;font-size:15px;touch-action:manipulation}
+#ks-text-bar.ks-dock .ks-main button{flex:1 1 40px}
+#ks-text-bar.ks-dock svg{width:20px;height:20px}
+#ks-text-bar.ks-dock .ks-fmt{font-size:18px}
+#ks-text-bar.ks-dock .ks-chip{max-width:150px;font-size:16px}
+#ks-text-bar.ks-dock .ks-main .ks-ask{color:#7c3aed}
+#ks-text-bar.ks-dock .ks-main .ks-done{flex:0 0 auto;background:#2563eb;color:#fff;padding:0 16px;height:38px;margin-left:4px}
+#ks-text-bar.ks-dock .ks-row{flex-wrap:wrap;padding:4px 0;border-bottom:1px solid #e2e8f0;max-height:34vh;overflow-y:auto}
+#ks-text-bar.ks-dock .ks-row input{height:44px;font-size:16px}
+#ks-text-bar.ks-dock .ks-swatch{width:36px;height:36px;min-width:36px;margin:4px}
 `;
 
 /** How a style looks inside this field: probe it before ProseMirror takes over. */
@@ -381,29 +409,43 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', 'Text formatting');
   const parts: string[] = [];
+  const dock = !!opts.compact;
+  if (dock) bar.className = 'ks-dock';
+  let inset: Inset = opts.inset || { top: 0, bottom: 0 };
   const b = (cmd: string, title: string, inner: string, extra = '') => `<button type="button" data-cmd="${cmd}" title="${esc(title)}" aria-label="${esc(title)}" ${extra}>${inner}</button>`;
   parts.push(b('bold', 'Bold (Ctrl+B)', '<span class="ks-fmt" data-look="strong">B</span>'));
   parts.push(b('italic', 'Italic (Ctrl+I)', '<span class="ks-fmt" data-look="em">I</span>'));
-  parts.push(b('underline', 'Underline (Ctrl+U)', '<span class="ks-fmt" style="text-decoration:underline">U</span>'));
+  // Phones: everything after bold/italic, colour and link goes behind "Aa".
+  const more: string[] = dock ? [] : parts;
+  const sep = () => { if (!dock) parts.push('<span class="ks-sep"></span>'); };
+  more.push(b('underline', 'Underline (Ctrl+U)', '<span class="ks-fmt" style="text-decoration:underline">U</span>'));
   if (opts.styles.length) {
-    parts.push('<span class="ks-sep"></span>');
-    opts.styles.forEach((s, i) => parts.push(b(`style:${i}`, `${s.l} — a style from your site's design`, `<span class="ks-chip" data-look="s${i}">${esc(s.l)}</span>`)));
+    sep();
+    opts.styles.forEach((s, i) => more.push(b(`style:${i}`, `${s.l} — a style from your site's design`, `<span class="ks-chip" data-look="s${i}">${esc(s.l)}</span>`)));
   }
   const colors = opts.colors.filter((c) => !/(^|-)(bg|background|surface|border|line|shadow|overlay|backdrop)(-|$)/i.test(c.name)).slice(0, 10);
-  if (colors.length) parts.push('<span class="ks-sep"></span>' + b('colors', 'Text colour', icon('palette')));
+  if (colors.length) sep();
+  if (colors.length) parts.push(b('colors', 'Text colour', icon('palette')));
   if (opts.allowLinks) parts.push(b('link', 'Link', icon('link')));
-  parts.push(b('clear', 'Clear formatting', icon('clear')));
+  more.push(b('clear', 'Clear formatting', icon('clear')));
   if (opts.rich) {
-    parts.push('<span class="ks-sep"></span>');
-    parts.push(b('p', 'Paragraph', '<span class="ks-fmt">¶</span>'));
-    parts.push(b('h2', 'Heading', '<span class="ks-fmt">H2</span>'));
-    parts.push(b('h3', 'Small heading', '<span class="ks-fmt">H3</span>'));
-    parts.push(b('ul', 'Bulleted list', icon('ul')));
-    parts.push(b('ol', 'Numbered list', icon('ol')));
-    parts.push(b('quote', 'Quote', icon('quote')));
+    sep();
+    more.push(b('p', 'Paragraph', '<span class="ks-fmt">¶</span>'));
+    more.push(b('h2', 'Heading', '<span class="ks-fmt">H2</span>'));
+    more.push(b('h3', 'Small heading', '<span class="ks-fmt">H3</span>'));
+    more.push(b('ul', 'Bulleted list', icon('ul')));
+    more.push(b('ol', 'Numbered list', icon('ol')));
+    more.push(b('quote', 'Quote', icon('quote')));
   }
-  if (opts.onRemove) parts.push('<span class="ks-sep"></span>' + b('remove', opts.rich ? 'Remove this text block from your site' : 'Remove this text from your site', `${icon('trash')}<span>Remove</span>`, 'class="ks-danger"'));
-  bar.innerHTML = parts.join('')
+  if (dock) more.push(b('undo', 'Undo', icon('undo')), b('redo', 'Redo', icon('redo')));
+  if (opts.onRemove) sep();
+  if (opts.onRemove) more.push(b('remove', opts.rich ? 'Remove this text block from your site' : 'Remove this text from your site', `${icon('trash')}<span>Remove</span>`, 'class="ks-danger"'));
+  if (dock) {
+    parts.push(b('more', 'More formatting', '<span class="ks-fmt">Aa</span>'));
+    if (opts.onAsk) parts.push(b('ask', 'Ask Archie to change this', icon('sparkle'), 'class="ks-ask"'));
+    parts.push(b('done', 'Done', 'Done', 'class="ks-done"'));
+  }
+  bar.innerHTML = (dock ? `<div class="ks-main">${parts.join('')}</div><div class="ks-row" data-row="more">${more.join('')}</div>` : parts.join(''))
     + (colors.length ? `<div class="ks-row" data-row="colors"><span class="ks-hint">Colour</span>${colors.map((c, i) => `<button type="button" class="ks-swatch" data-cmd="color:${i}" title="${esc(c.label)}" aria-label="${esc(c.label)}" style="background:var(--${esc(c.name)})"></button>`).join('')}<button type="button" data-cmd="color:none">Default</button></div>` : '')
     + (opts.allowLinks ? '<div class="ks-row" data-row="link"><input type="text" inputmode="url" placeholder="Paste a link, or /page" aria-label="Link address"><button type="button" class="ks-primary" data-cmd="link:apply">Apply</button><button type="button" data-cmd="link:remove">Remove</button></div>' : '');
   bar.querySelectorAll<HTMLElement>('[data-look]').forEach((node) => {
@@ -438,13 +480,15 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
         ...enterKeys,
       }),
       keymap(baseKeymap),
-      new Plugin({ view: () => ({ update: (v) => sync(v.state) }) }),
+      new Plugin({ view: () => ({ update: (v, prev) => { sync(v.state); if (dock && !prev.selection.eq(v.state.selection)) reveal(); } }) }),
     ],
   });
   const ws = base.whiteSpace === 'normal' ? 'white-space:pre-wrap' : '';
   const view = new EditorView({ mount: el }, {
     state,
-    attributes: { spellcheck: 'true', ...(ws ? { style: ws } : {}) },
+    attributes: { spellcheck: 'true', ...(ws ? { style: ws } : {}), ...(dock ? { enterkeyhint: opts.rich ? 'enter' : 'done' } : {}) },
+    // ProseMirror doesn't know about the keyboard or the docked bar.
+    ...(dock ? { handleScrollToSelection: () => { reveal(); return true; } } : {}),
     // Pasted text keeps only formatting this field supports (the schema drops the rest).
     transformPastedHTML: (html) => html.replace(/<(meta|style|script)[^>]*>[\s\S]*?<\/\1>/gi, ''),
   });
@@ -462,7 +506,9 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
   const run = (cmd: Command) => { cmd(view.state, view.dispatch); view.focus(); };
   const openRow = (name: string | null) => {
     bar.querySelectorAll('.ks-row').forEach((r) => r.classList.toggle('ks-open', r.getAttribute('data-row') === name));
+    if (dock) ['more', 'colors', 'link'].forEach((k) => bar.querySelector(`[data-cmd="${k}"]`)?.setAttribute('aria-expanded', k === name ? 'true' : 'false'));
     place();
+    reveal();
   };
   const currentLink = () => {
     const { $from, from, to, empty } = view.state.selection;
@@ -492,6 +538,8 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
     e.stopPropagation();
     const cmd = btn.getAttribute('data-cmd')!;
     if (cmd === 'remove') { opts.onRemove?.(); return; }
+    if (cmd === 'done') { opts.onDone?.(); return; }
+    if (cmd === 'ask') { opts.onAsk?.(); return; }
     if (cmd === 'bold') run(toggleFormat([m.strong, m.b], m.strong));
     else if (cmd === 'italic') run(toggleFormat([m.em, m.i], m.em));
     else if (cmd === 'underline') run(toggleFormat([m.u], m.u));
@@ -511,6 +559,9 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
       linkInput?.select();
     } else if (cmd === 'link:apply') applyLink();
     else if (cmd === 'link:remove') { run(setMark(m.link, null)); openRow(null); }
+    else if (cmd === 'more') openRow(bar.querySelector('[data-row="more"].ks-open') ? null : 'more');
+    else if (cmd === 'undo') run(undo);
+    else if (cmd === 'redo') run(redo);
     else if (cmd === 'clear') run(clearFormatting);
     else if (cmd === 'p') run(setTextBlock(n.paragraph));
     else if (cmd === 'h2') run(setTextBlock(n.heading, { level: 2 }));
@@ -547,7 +598,17 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
     place();
   }
 
+  function reveal() {
+    if (!dock) return;
+    const caret = view.coordsAtPos(view.state.selection.head);
+    const bottom = window.innerHeight - inset.bottom - bar.offsetHeight - 16;
+    const top = inset.top + 16;
+    const dy = caret.bottom > bottom ? caret.bottom - bottom : caret.top < top ? caret.top - top : 0;
+    if (dy) window.scrollBy({ top: dy, behavior: 'instant' });
+  }
+
   function place() {
+    if (dock) { bar.style.bottom = `${inset.bottom}px`; return; }
     const r = el.getBoundingClientRect();
     const h = bar.offsetHeight;
     const w = bar.offsetWidth;
@@ -564,6 +625,8 @@ export function edit(el: HTMLElement, opts: EditOptions): TextEditHandle {
   return {
     toolbar: bar,
     html: () => toHtml(view.state.doc),
+    setInset: (next) => { inset = next; place(); },
+    reveal,
     changed: () => toHtml(view.state.doc) !== baseline,
     destroy: () => {
       window.removeEventListener('scroll', onMove);
