@@ -8,6 +8,7 @@ import { htmlToText, snippetOf } from './html';
 import type { AdminDb } from './identity';
 import { fetchReceivedEmail, fetchSentMessageId, type ReceivedEmail } from './resend-api';
 import { escapeLike, leadIdsFor, participantsText, refreshThread } from './send';
+import { spamCheck } from './spam-filters';
 import type { MailAddress, MailRow } from './types';
 
 /** The `data` of Resend's email.received webhook. It has no body and no headers. */
@@ -230,9 +231,16 @@ export async function receiveOpsMail(db: AdminDb, event: InboundEvent): Promise<
   if (!mail) return { status: 'invalid' };
 
   const attachments = describeReceived(email?.attachments);
-  const [boxes, parents] = await Promise.all([mailboxesFor(db, mail.delivered), findParents(db, mail)]);
+  const text = {
+    from_email: mail.from.email,
+    from_name: mail.from.name,
+    participants: participantsText([mail.from, ...mail.to, ...mail.cc]),
+    subject: mail.subject,
+    body_text: mail.text,
+  };
+  const [boxes, parents, caught] = await Promise.all([mailboxesFor(db, mail.delivered), findParents(db, mail), spamCheck(db, text)]);
   const now = new Date().toISOString();
-  const stored: Array<{ id: string; box: Mailbox }> = [];
+  const stored: Array<{ id: string; box: Mailbox; spam: boolean }> = [];
   const usedThreads = new Set<string>();
 
   for (const box of boxes) {
@@ -242,27 +250,25 @@ export async function receiveOpsMail(db: AdminDb, event: InboundEvent): Promise<
       if (usedThreads.has(thread.rootId)) continue;
       usedThreads.add(thread.rootId);
     }
+    // Filters are for new conversations. One that is going on stays where it is, in Spam or out of it.
+    const spam = thread ? await isSpamThread(db, thread.rootId) : caught(box.userId);
     const { data, error: insertError } = await db
       .from('support_requests')
       .insert({
         thread_id: thread?.rootId ?? null,
         mailbox_user_id: thread ? thread.mailboxUserId : box.userId,
         direction: 'inbound',
-        from_email: mail.from.email,
-        from_name: mail.from.name,
+        ...text,
         to_addrs: mail.to,
         cc_addrs: mail.cc,
         reply_to_addrs: mail.replyTo,
-        participants: participantsText([mail.from, ...mail.to, ...mail.cc]),
-        subject: mail.subject,
-        body_text: mail.text,
         body_html: mail.html,
         attachments,
         message_id_header: mail.messageId,
         in_reply_to: mail.inReplyTo,
         references_header: mail.references.join(' ') || null,
         resend_email_id: emailId,
-        status: 'open',
+        status: spam && !thread ? 'spam' : 'open',
         priority: 'normal',
         is_read: false,
         last_snippet: snippetOf({ body_html: mail.html, body_text: mail.text }),
@@ -280,11 +286,11 @@ export async function receiveOpsMail(db: AdminDb, event: InboundEvent): Promise<
       if (stored.length === 0) return { status: 'failed' };
       continue;
     }
-    stored.push({ id: data.id, box: thread?.mailboxUserId === null ? TEAM : box });
+    stored.push({ id: data.id, box: thread?.mailboxUserId === null ? TEAM : box, spam });
 
     if (thread) {
-      // An answer brings the conversation back to the inbox, even from Archive or Trash.
-      await refreshThread(db, thread.rootId, { is_read: false, status: 'open', trashed_at: null });
+      // An answer brings the conversation back to the inbox, even from Archive or Trash. Spam goes back to Spam.
+      await refreshThread(db, thread.rootId, { is_read: false, status: spam ? 'spam' : 'open', trashed_at: null });
       await db.from('support_requests').update({ trashed_at: null }).eq('thread_id', thread.rootId);
     }
   }
@@ -296,10 +302,15 @@ export async function receiveOpsMail(db: AdminDb, event: InboundEvent): Promise<
     status: 'stored',
     ids: stored.map((s) => s.id),
     finish: async () => {
-      await notify(mail, stored.map((s) => s.box));
+      await notify(mail, stored.filter((s) => !s.spam).map((s) => s.box));
       if (emailId && attachments.length > 0) await storeReceivedAttachments(db, emailId, attachments);
     },
   };
+}
+
+async function isSpamThread(db: AdminDb, rootId: string): Promise<boolean> {
+  const { data } = await db.from('support_requests').select('status').eq('id', rootId).maybeSingle();
+  return data?.status === 'spam';
 }
 
 /** Lead autopilot stops writing to someone once this event is on their timeline. */

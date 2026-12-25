@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { DRAFT_COLUMNS } from '@/lib/ops/mail/drafts';
 import { htmlToText, snippetOf } from '@/lib/ops/mail/html';
 import { mailboxFilter, requireMailUser, type AdminDb, type MailboxView } from '@/lib/ops/mail/identity';
+import { cleanSearch, containsFilter, searchFilter } from '@/lib/ops/mail/search';
+import { THREAD_FOLDERS, findThreads, threadsIn, type ThreadFolder } from '@/lib/ops/mail/threads';
 import type { DraftAttachment, MailAddress, MailIdentity, MailRow } from '@/lib/ops/mail/types';
 
-const FOLDERS = ['inbox', 'sent', 'drafts', 'archive', 'trash'] as const;
-type Folder = (typeof FOLDERS)[number];
+const FOLDERS = [...THREAD_FOLDERS, 'sent', 'drafts'] as const;
 
 const PAGE_SIZE = 50;
 
@@ -20,8 +21,8 @@ type ListRow = Pick<
 >;
 
 /**
- * GET ?folder=inbox|sent|drafts|archive|trash&mailbox=all|mine|team&q=&page=
- * One page of a folder, plus the counts for the sidebar.
+ * GET ?folder=inbox|sent|drafts|archive|spam|trash&mailbox=all|mine|team&q=&page=
+ * One page of a folder, how many it holds in all, and the counts for the sidebar.
  */
 export async function GET(request: NextRequest) {
   const { db, me, response } = await requireMailUser();
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const folder = FOLDERS.find((f) => f === params.get('folder')) ?? 'inbox';
   const mailbox = (['all', 'mine', 'team'] as const).find((m) => m === params.get('mailbox')) ?? 'all';
-  const search = (params.get('q') ?? '').trim().slice(0, 200);
+  const search = cleanSearch(params.get('q'));
   const page = Math.max(0, Math.min(200, parseInt(params.get('page') ?? '0', 10) || 0));
 
   const [list, unreadMine, unreadTeam, draftCount] = await Promise.all([
@@ -60,57 +61,50 @@ async function countUnread(db: AdminDb, me: MailIdentity, view: MailboxView): Pr
   return count ?? 0;
 }
 
-/** Quote a search term for a PostgREST filter, so commas and brackets in it can't change the query. */
-function searchFilter(search: string): string {
-  const pattern = `"%${search.replace(/["\\%*]/g, ' ').trim()}%"`;
-  return ['subject', 'participants', 'from_email', 'from_name', 'body_text'].map((c) => `${c}.ilike.${pattern}`).join(',');
-}
-
-async function listThreads(db: AdminDb, me: MailIdentity, folder: Exclude<Folder, 'drafts'>, mailbox: MailboxView, search: string, page: number) {
+async function listThreads(db: AdminDb, me: MailIdentity, folder: ThreadFolder | 'sent', mailbox: MailboxView, search: string | null, page: number) {
   const from = page * PAGE_SIZE;
   let rows: ListRow[];
+  let total: number;
 
   if (folder === 'sent') {
     // Mine, plus team mail nobody signed: lead autopilot, and replies from before Sent existed.
-    let query = db
-      .from('support_requests')
-      .select(LIST_COLUMNS)
-      .eq('direction', 'outbound')
-      .is('trashed_at', null)
-      .or(`sent_by_user_id.eq.${me.userId},and(sent_by_user_id.is.null,mailbox_user_id.is.null)`);
-    if (search) query = query.or(searchFilter(search));
-    const { data, error } = await query.order('created_at', { ascending: false }).range(from, from + PAGE_SIZE);
-    if (error) return { error: error.message };
-    rows = (data ?? []) as unknown as ListRow[];
-  } else {
-    // A match anywhere in a conversation finds the conversation.
-    let matches: string[] | null = null;
-    if (search) {
-      const { data, error } = await db
+    const sent = (columns: string, options?: { count: 'exact'; head: true }) => {
+      const query = db
         .from('support_requests')
-        .select('id, thread_id')
-        .or(mailboxFilter(me, mailbox))
-        .or(searchFilter(search))
-        .order('created_at', { ascending: false })
-        .limit(300);
-      if (error) return { error: error.message };
-      matches = [...new Set((data ?? []).map((r) => (r.thread_id ?? r.id) as string))].slice(0, 150);
-      if (matches.length === 0) return { threads: [], hasMore: false };
-    }
-
-    let query = db.from('support_requests').select(LIST_COLUMNS).is('thread_id', null).or(mailboxFilter(me, mailbox));
-    if (matches) query = query.in('id', matches);
-    if (folder === 'trash') {
-      query = query.not('trashed_at', 'is', null);
-    } else {
-      query = query
+        .select(columns, options)
+        .eq('direction', 'outbound')
         .is('trashed_at', null)
-        .not('last_inbound_at', 'is', null)
-        .in('status', folder === 'inbox' ? ['open', 'in_progress'] : ['resolved', 'closed']);
-    }
-    const { data, error } = await query.order('last_message_at', { ascending: false }).range(from, from + PAGE_SIZE);
+        .or(`sent_by_user_id.eq.${me.userId},and(sent_by_user_id.is.null,mailbox_user_id.is.null)`);
+      return search ? query.or(searchFilter(search)) : query;
+    };
+    const [{ data, error }, { count }] = await Promise.all([
+      sent(LIST_COLUMNS).order('created_at', { ascending: false }).range(from, from + PAGE_SIZE),
+      sent('id', { count: 'exact', head: true }),
+    ]);
     if (error) return { error: error.message };
     rows = (data ?? []) as unknown as ListRow[];
+    total = count ?? 0;
+  } else if (search) {
+    let ids: string[];
+    try {
+      const found = await findThreads(db, me, { folder, mailbox, search });
+      total = found.length;
+      ids = found.slice(from, from + PAGE_SIZE + 1).map((t) => t.id);
+    } catch (err) {
+      return { error: (err as Error).message };
+    }
+    if (ids.length === 0) return { threads: [], hasMore: false, total };
+    const { data, error } = await threadsIn(db, me, folder, mailbox, LIST_COLUMNS).in('id', ids);
+    if (error) return { error: error.message };
+    rows = ((data ?? []) as unknown as ListRow[]).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  } else {
+    const [{ data, error }, { count }] = await Promise.all([
+      threadsIn(db, me, folder, mailbox, LIST_COLUMNS).order('last_message_at', { ascending: false }).range(from, from + PAGE_SIZE),
+      threadsIn(db, me, folder, mailbox, 'id', { count: 'exact', head: true }),
+    ]);
+    if (error) return { error: error.message };
+    rows = (data ?? []) as unknown as ListRow[];
+    total = count ?? 0;
   }
 
   const hasMore = rows.length > PAGE_SIZE;
@@ -132,6 +126,7 @@ async function listThreads(db: AdminDb, me: MailIdentity, folder: Exclude<Folder
 
   return {
     hasMore,
+    total,
     threads: rows.map((r) => ({
       key: r.id,
       id: r.thread_id ?? r.id,
@@ -169,18 +164,21 @@ interface DraftRow {
   updated_at: string;
 }
 
-async function listDrafts(db: AdminDb, me: MailIdentity, search: string, page: number) {
+async function listDrafts(db: AdminDb, me: MailIdentity, search: string | null, page: number) {
   const from = page * PAGE_SIZE;
-  let query = db.from('ops_email_drafts').select(DRAFT_COLUMNS).eq('user_id', me.userId);
-  if (search) {
-    const pattern = `"%${search.replace(/["\\%*]/g, ' ').trim()}%"`;
-    query = query.or(['subject', 'to_text', 'cc_text', 'body_html'].map((c) => `${c}.ilike.${pattern}`).join(','));
-  }
-  const { data, error } = await query.order('updated_at', { ascending: false }).range(from, from + PAGE_SIZE);
+  const drafts = (columns: string, options?: { count: 'exact'; head: true }) => {
+    const query = db.from('ops_email_drafts').select(columns, options).eq('user_id', me.userId);
+    return search ? query.or(containsFilter(['subject', 'to_text', 'cc_text', 'body_html'], search)) : query;
+  };
+  const [{ data, error }, { count }] = await Promise.all([
+    drafts(DRAFT_COLUMNS).order('updated_at', { ascending: false }).range(from, from + PAGE_SIZE),
+    drafts('id', { count: 'exact', head: true }),
+  ]);
   if (error) return { error: error.message };
   const rows = (data ?? []) as unknown as DraftRow[];
   return {
     hasMore: rows.length > PAGE_SIZE,
+    total: count ?? 0,
     threads: rows.slice(0, PAGE_SIZE).map((d) => ({
       key: d.id,
       id: d.id,

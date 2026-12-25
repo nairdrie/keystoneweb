@@ -34,6 +34,9 @@ async function main() {
   const { readMessage, mailboxFilter } = await import('../lib/ops/mail/identity');
   const { createAdminClient } = await import('../lib/db/supabase-admin');
   const { buildSignatureHtml } = await import('../lib/email/signature');
+  const { matchesSearch, searchFilter, spamFilterProblem } = await import('../lib/ops/mail/search');
+  const { saveSpamFilter } = await import('../lib/ops/mail/spam-filters');
+  const { changeThreads, findThreads, selectedThreads } = await import('../lib/ops/mail/threads');
 
   const supa = await startFakeSupabase(SUPA_PORT);
   const mail = await startFakeResend(RESEND_PORT);
@@ -356,6 +359,122 @@ async function main() {
     const fixed = await recoverMissingBody(db, row(got.id) as never);
     assert.equal(fixed.body_text, 'Here now');
     assert.equal(row(got.id).body_text, 'Here now');
+  });
+
+  // ── Many at once, and spam ────────────────────────────────────────────────
+
+  const view = (folder: 'inbox' | 'archive' | 'spam' | 'trash', search: string | null = null, mailbox: 'all' | 'mine' | 'team' = 'all') => ({ folder, mailbox, search });
+  const pitch = (n: number, when: string, more: Row = {}) => {
+    const added = Array.from({ length: n }, (_, i) => ({
+      id: randomUUID(), thread_id: null, mailbox_user_id: null, direction: 'inbound', from_email: `rep${i}@pitch.example`, from_name: null,
+      participants: `rep${i}@pitch.example support@keystoneweb.ca`, subject: 'Rank higher', body_text: 'Cheap SEO audit', attachments: [],
+      status: 'open', is_read: false, trashed_at: null, resend_email_id: null, last_message_at: when, last_inbound_at: when, created_at: when, ...more,
+    }));
+    rows().push(...added);
+    return added;
+  };
+
+  await test('a search means the same to the database and to a spam filter', async () => {
+    const texts = ['50% off, "today" (only)', 'a_b', 'axb', 'back\\slash', 'SEO Audit\nnow', 'x*y', 'plain'];
+    const made = texts.map((subject) => pitch(1, '2020-01-01T00:00:00.000Z', { subject, body_text: '', participants: '', from_email: 'q@q.example' })[0]);
+    for (const q of ['50% off', '% off, "today" (', 'a_b', 'back\\s', '\\', 'seo audit', 'x*y', '%', '_', '.', ')', '"']) {
+      const { data } = await db.from('support_requests').select('id').in('id', made.map((r) => r.id)).or(searchFilter(q));
+      assert.deepEqual(new Set((data ?? []).map((r) => r.id)), new Set(made.filter((r) => matchesSearch(r as never, q)).map((r) => r.id)), q);
+    }
+    assert.deepEqual(made.filter((r) => matchesSearch(r as never, 'a_b')).map((r) => r.subject), ['a_b']);
+    supa.db.tables.support_requests = rows().filter((r) => !made.some((m) => m.id === r.id));
+  });
+
+  await test('selecting every match reaches all of them, not one page', async () => {
+    const old = pitch(1234, '2026-01-01T00:00:00.000Z');
+    const newest = pitch(1, '2026-01-02T00:00:00.000Z')[0];
+    const later = pitch(1, '2026-01-03T00:00:00.000Z')[0];
+    const bens = pitch(1, '2026-01-01T00:00:00.000Z', { mailbox_user_id: BEN })[0];
+    // Only a reply in this one matches the search.
+    const quiet = pitch(1, '2026-01-01T00:00:00.000Z', { subject: 'Hello', body_text: 'Hi' })[0];
+    pitch(1, '2026-01-01T00:00:00.000Z', { thread_id: quiet.id });
+
+    assert.equal((await findThreads(db, ada, view('inbox', 'seo AUDIT'))).length, 1237);
+    const ids = await selectedThreads(db, ada, view('inbox', 'seo audit'), { all: true, ids: [old[0].id], before: Date.parse(newest.last_message_at) });
+    assert.equal(ids.length, 1235);
+    assert.ok(ids.includes(quiet.id) && ids.includes(newest.id));
+    for (const left of [old[0], later, bens]) assert.ok(!ids.includes(left.id), 'unticked, not seen yet, or in someone else\'s mailbox');
+
+    const others = rows().filter((r) => !ids.includes(r.id) && r.thread_id !== quiet.id && r.trashed_at).length;
+    await changeThreads(db, ids, 'trash');
+    assert.ok(ids.every((id) => row(id).trashed_at));
+    assert.ok(rows().find((r) => r.thread_id === quiet.id)!.trashed_at, 'replies follow');
+    assert.equal(rows().filter((r) => !ids.includes(r.id) && r.thread_id !== quiet.id && r.trashed_at).length, others, 'nothing else moved');
+  });
+
+  await test("ticked ids count only in that folder and in mail this person can read", async () => {
+    const [mine, bens] = [pitch(1, '2026-01-01T00:00:00.000Z', { mailbox_user_id: ADA })[0], pitch(1, '2026-01-01T00:00:00.000Z', { mailbox_user_id: BEN })[0]];
+    const pick = (folder: 'inbox' | 'trash') => selectedThreads(db, ada, view(folder), { all: false, ids: [mine.id, bens.id] });
+    assert.deepEqual(await pick('inbox'), [mine.id]);
+    assert.deepEqual(await pick('trash'), []);
+  });
+
+  await test('deleting many for good keeps files someone else still has', async () => {
+    const file = (path: string) => {
+      supa.db.storageObjects[`ops-mail/${path}`] = Buffer.from('F');
+      return [{ id: 'f', filename: 'f', content_type: 'x', size: 1, path, content_id: null, inline: false }];
+    };
+    const gone = { trashed_at: '2026-01-01T00:00:00.000Z' };
+    const shared = pitch(1, '2026-01-01T00:00:00.000Z', { ...gone, resend_email_id: 'both', attachments: file('in/both') })[0];
+    const copy = pitch(1, '2026-01-01T00:00:00.000Z', { mailbox_user_id: BEN, resend_email_id: 'both', attachments: shared.attachments })[0];
+    const alone = pitch(1, '2026-01-01T00:00:00.000Z', { ...gone, resend_email_id: 'alone', attachments: file('in/alone') })[0];
+    const reply = pitch(1, '2026-01-01T00:00:00.000Z', { ...gone, thread_id: alone.id, direction: 'outbound', attachments: file('up/reply') })[0];
+    await changeThreads(db, [shared.id, alone.id], 'delete');
+    assert.deepEqual([shared, alone, reply, copy].map((r) => Boolean(row(r.id))), [false, false, false, true]);
+    assert.deepEqual(['in/both', 'in/alone', 'up/reply'].map((p) => Boolean(supa.db.storageObjects[`ops-mail/${p}`])), [true, false, false]);
+  });
+
+  await test('a filter that would catch ordinary mail is refused', () => {
+    for (const bad of ['ab', 'keystone', 'support', '@', 'ADA@keystoneweb.ca', 'ada']) assert.ok(spamFilterProblem(bad, 'ada@keystoneweb.ca'), bad);
+    for (const fine of ['seo audit', '@pitch.example', '50% off']) assert.equal(spamFilterProblem(fine, 'ada@keystoneweb.ca'), null, fine);
+  });
+
+  await test('new mail matching a remembered filter goes to Spam, without an alert', async () => {
+    await saveSpamFilter(db, ada, 'all', 'SEO audit');
+    await saveSpamFilter(db, ada, 'all', 'SEO audit');
+    assert.equal(supa.db.table('ops_mail_filters').length, 2, 'once per mailbox');
+    const sent = mail.sent.length;
+    const got = await receive({
+      from: 'Rep <rep@new.example>', to: ['ada@keystoneweb.ca', 'support@keystoneweb.ca', 'ben@keystoneweb.ca'], subject: 'Offer', html: '<p>A free <b>seo audit</b></p>',
+      messageId: '<pitch@new.example>',
+    });
+    const status = (owner: string | null) => got.find((r) => r.mailbox_user_id === owner)!.status;
+    assert.deepEqual([status(ADA), status(null), status(BEN)], ['spam', 'spam', 'open'], "another admin's mailbox isn't filtered");
+    assert.deepEqual(mail.sent.slice(sent).map((s) => [s.to].flat()), [['ben@home.example']]);
+    const inbox = (await findThreads(db, ada, view('inbox', 'free seo audit'))).map((t) => t.id);
+    assert.ok(!got.some((r) => inbox.includes(r.id)));
+
+    // A second message in it stays in Spam.
+    await receive({ from: 'rep@new.example', to: ['support@keystoneweb.ca'], subject: 'Re: Offer', text: 'Any thoughts?', headers: { 'In-Reply-To': '<pitch@new.example>' } });
+    const team = got.find((r) => r.mailbox_user_id === null)!;
+    assert.deepEqual([row(team.id).status, row(team.id).message_count], ['spam', 2]);
+    assert.equal(mail.sent.length, sent + 1, 'still no alert');
+  });
+
+  await test('real conversations are safe from a filter', async () => {
+    const [ticket] = await receive({ from: 'mo@x.example', to: ['ada@keystoneweb.ca'], subject: 'Site', text: 'hi', messageId: '<site@x.example>' });
+    await receive({ from: 'mo@x.example', to: ['ada@keystoneweb.ca'], subject: 'Re: Site', text: 'Do you do an SEO audit?', headers: { 'In-Reply-To': '<site@x.example>' } });
+    assert.deepEqual([row(ticket.id).status, row(ticket.id).message_count], ['open', 2]);
+
+    // Writing back to spam takes it out of Spam, so the answer is seen.
+    const [caught] = await receive({ from: 'real@x.example', to: ['ada@keystoneweb.ca'], subject: 'Quote', text: 'I need an SEO audit' });
+    assert.equal(caught.status, 'spam');
+    const parent = (await readMessage(db, ada, caught.id))!;
+    await sendOk({ sender: ada, mode: 'reply', parent, to: to('real@x.example'), subject: 'Re: Quote', html: '<p>Sure</p>' });
+    assert.equal(row(caught.id).status, 'in_progress');
+  });
+
+  await test('without the filters table, mail still arrives', async () => {
+    const filters = supa.db.tables.ops_mail_filters;
+    Object.defineProperty(supa.db.tables, 'ops_mail_filters', { configurable: true, get() { throw new Error('relation does not exist'); } });
+    const [got] = await receive({ from: 'x@x.example', to: ['ada@keystoneweb.ca'], subject: 'Plain', text: 'SEO audit' });
+    Object.defineProperty(supa.db.tables, 'ops_mail_filters', { configurable: true, writable: true, enumerable: true, value: filters });
+    assert.equal(got.status, 'open');
   });
 
   await Promise.all([supa.close(), mail.close()]);
