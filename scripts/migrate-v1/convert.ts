@@ -572,7 +572,7 @@ export function convertSite(v1: V1Export, cap: Capture): Plan {
     { name: 'font-body', value: font(pub.bodyFont, 'sans-serif'), type: 'font', label: 'Body font', group: 'Fonts', editable: true },
   ];
   // Buttons are styled by React ids that change on every render: point those rules at our stable ids.
-  const blockCss = [...new Set(Object.values(cap.pages).flatMap((p) => p.styles))].join('\n')
+  const blockCss = [...new Set(Object.keys(cap.pages).sort().flatMap((slug) => cap.pages[slug].styles))].join('\n')
     .replace(/\[data-ks-editable-button\]\s*\[data-ks-editable-button-id="([^"]+)"\]/g, (_, id: string) => `[data-v1-btn="${buttons.get(id) || 'gone'}"]`)
     .replace(/\.template-wrapper\s+/g, 'body ')
     .replace(new RegExp(`font-family:\\s*"${pub.titleFont}",\\s*monospace`, 'g'), 'font-family: var(--font-title)');
