@@ -4,7 +4,7 @@
  *  - wires <form data-ks-form> to the Keystone inbox
  *  - records page views
  *  - keeps the required "Powered by Keystone" link visible
- * Agent modules receive `ks`: { mode, siteId, pageId, track(event, data) }.
+ * Agent modules receive `ks`: { mode, siteId, pageId, track(event, data), cart, chat? }.
  */
 (function () {
   'use strict';
@@ -187,7 +187,8 @@
   });
 
   // ── Agent modules ────────────────────────────────────────────────────────
-  if (cfg.mode !== 'edit') {
+  function runModules() {
+    if (cfg.mode === 'edit') return;
     html.classList.add('ks-js');
     var modules = document.querySelectorAll('script[type="text/ks-module"]');
     Array.prototype.forEach.call(modules, function (node) {
@@ -211,6 +212,22 @@
         console.error('[keystone] could not load script for ' + key, e);
       });
     });
+  }
+
+  // ── Chatbot (chat.js, only on pages that have one; modules may use ks.chat) ──
+  function startChat() {
+    if (window.__ksChat) safely(function () { window.__ksChat(ks, cfg); }, 'chat');
+    if (!ks.chat) ks.chat = { enabled: false };
+    runModules();
+  }
+  if (!cfg.chat) runModules();
+  else if (window.__ksChat) startChat();
+  else {
+    // Keystone's cart, booking and member pages load this file on its own.
+    var chatScript = document.createElement('script');
+    chatScript.src = (document.currentScript && document.currentScript.src || '/ks/runtime.js').replace(/runtime\.js.*$/, 'chat.js?v=1');
+    chatScript.onload = chatScript.onerror = startChat;
+    document.head.appendChild(chatScript);
   }
 
   // ── Forms ────────────────────────────────────────────────────────────────

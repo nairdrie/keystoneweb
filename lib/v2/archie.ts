@@ -41,6 +41,10 @@ const ARCHIE_TOOLS = [
   'upsert_services',
   'upsert_products',
   'upsert_posts',
+  'get_chatbot',
+  'add_chatbot',
+  'configure_chatbot',
+  'ask_chatbot',
   'validate',
 ] as const;
 
@@ -213,6 +217,10 @@ const TOOL_LABELS: Record<string, string> = {
   upsert_services: 'Updating services',
   upsert_products: 'Updating products',
   upsert_posts: 'Updating blog posts',
+  get_chatbot: 'Looking at your chatbot',
+  add_chatbot: 'Adding a chatbot',
+  configure_chatbot: 'Setting up your chatbot',
+  ask_chatbot: 'Testing your chatbot',
   validate: 'Double-checking everything',
 };
 
@@ -241,6 +249,8 @@ How to work:
   markup that draws it in the section code or the theme's global CSS.
 - If something is ambiguous but low-risk, make a sensible choice and mention it. Ask a question instead of acting
   only when you genuinely cannot tell what they want, or when the change would delete pages or lots of content.
+- They have an AI chatbot for visitors if get_chatbot shows one; add_chatbot adds it. What it says and knows
+  (configure_chatbot) changes on the live site right away and "Undo" does not cover it, so say that when you change it.
 - Use screenshot only when a visual check really matters (it is slow). Never publish; the owner publishes.
 - The "Powered by Keystone" link (data-ks-attribution) is required on every Keystone site. You may restyle it to fit,
   but never hide, cover or remove it; if the owner asks, kindly explain it's part of every Keystone site.

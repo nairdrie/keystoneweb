@@ -18,6 +18,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   oauth_refresh_tokens: ['token_hash'],
   printful_connections: ['site_id'],
   printful_product_links: ['product_id'],
+  v2_chatbots: ['site_id'],
 };
 
 const DEFAULTS: Record<string, () => Row> = {
@@ -29,6 +30,8 @@ const DEFAULTS: Record<string, () => Row> = {
   v2_content: () => ({ locale: 'default', owner_edited: false, rev: 1 }),
   products: () => ({ is_archived: false, is_active: true, status: 'draft', sort_order: 0, currency: 'CAD', images: [] }),
   booking_services: () => ({ is_archived: false, is_active: true, status: 'draft', sort_order: 0, currency: 'CAD' }),
+  v2_chatbots: () => ({ enabled: true, name: null, welcome: null, suggestions: [], instructions: null, owner_edited: [] }),
+  v2_chatbot_messages: () => ({ channel: 'site', unanswered: false, resolved_at: null, page_path: null }),
   oauth_codes: () => ({ used_at: null, resource: null }),
   oauth_refresh_tokens: () => ({ revoked_at: null }),
   blog_posts: () => ({ is_published: false, is_featured: false, is_archived: false, tags: [], published_at: null, excerpt: null, content: null, cover_image: null, author: null, sort_order: 0 }),

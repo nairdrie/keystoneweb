@@ -5,7 +5,7 @@
  */
 import { GLOBAL_BINDINGS, SCRIPT_HOST_ALLOWLIST, BUDGETS } from './policy';
 
-export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'membership', 'forms', 'scripts', 'quality', 'workflow', 'example'] as const;
+export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'membership', 'chatbot', 'forms', 'scripts', 'quality', 'workflow', 'example'] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
 const overview = `# Building a Keystone site
@@ -28,7 +28,7 @@ visitor can read or see is editable by the owner (see "sections").
 it visible and legible. Never hide, cover, shrink or remove it, from CSS or JS. If the footer has no slot, Keystone
 adds a plain line below it; if it is hidden, Keystone puts a plain one back.
 
-Call get_guide with topic = sections | theme | content | business | membership | forms | scripts | quality | workflow | example.`;
+Call get_guide with topic = sections | theme | content | business | membership | chatbot | forms | scripts | quality | workflow | example.`;
 
 const sections = `# Sections (annotated HTML)
 
@@ -248,7 +248,8 @@ bind them (data-ks) like any other copy. Forms are inert in previews.`;
 const scripts = `# Scripts
 
 Section JS is an ES module: \`export default (root, ks) => { … }\` where \`root\` is the section's wrapper
-(use \`root.querySelector\`; the wrapper is display:contents) and \`ks\` is \`{ mode, siteId, pageId, track(event, data) }\`.
+(use \`root.querySelector\`; the wrapper is display:contents) and \`ks\` is \`{ mode, siteId, pageId, track(event, data) }\`,
+plus \`ks.chat\` on pages with the AI chatbot (topic "chatbot").
 Return a cleanup function if you add global listeners.
 
 - Import libraries only by full URL from: ${SCRIPT_HOST_ALLOWLIST.join(', ')} (e.g. \`import { gsap } from "https://cdn.jsdelivr.net/npm/gsap@3/+esm"\`).
@@ -288,6 +289,7 @@ const workflow = `# Workflow
    in Admin — never hard-code a list of articles or products as static content.
    Selling products? Ask how orders will be fulfilled before creating any (topic "business", "Setting up a store"),
    and end with get_store_readiness so the owner knows what is left.
+   Wants a chatbot, an assistant or instant answers? add_chatbot takes one call; topic "chatbot" for your own design.
 7. validate → fix errors.
 8. publish (if your token has sites:publish and the owner has a plan) or request_approval to send the owner the preview.
 Every write returns issues and a preview link — read them before the next step.`;
@@ -343,6 +345,85 @@ Stripe; tell the owner if it isn't connected). Show packages in your design as o
 its \`signup_url\`. You can't move members from another site; if the business has members on an old Keystone site,
 tell the owner so they can ask Keystone to bring them over.`;
 
+const chatbot = `# AI chatbot
+
+Any page can have an AI assistant that answers visitors from the site itself. Keystone runs the AI, the
+conversation, limits and history; it works the moment the markup is on a published page. You decide how it looks,
+from an empty tag to something nobody has seen before. The owner manages it in Admin → Chat.
+
+## What it knows (automatic)
+Business details and hours, the full text of every public page, services with prices, booking hours, products with
+options, shipping, memberships and blog posts. It follows the site as it changes. Members-only content, drafts and
+exact stock counts are never shared. get_chatbot lists all of it.
+
+## Custom context: configure_chatbot
+- \`knowledge\`: facts the site doesn't say, one topic per entry: { title: "Service area", content: "…" }. Good entries:
+  policies, how quotes work, parking, turnaround times, answers to get_chatbot's unanswered_questions. Only write what
+  the owner or their material told you; never invent. Don't repeat the pages.
+- \`instructions\`: tone and behaviour ("Warm and a little cheeky. For emergencies, give the phone number first.").
+- \`name\`, \`welcome\`, \`suggestions\` (starter questions): written for this business, not generic.
+Then ask_chatbot a few questions a real customer would ask, including hard ones, and fill the gaps.
+
+## 1. Ready-made (add_chatbot, or write the tag yourself)
+- \`<div data-ks-chat></div>\` — a floating bubble and panel in the brand colour. Put it once in the footer for every page,
+  or in one page's section. Pages with a chat of their own (inline or your design) don't get the bubble. \`data-ks-chat-position="left"\` moves it to the other corner.
+- \`<div data-ks-chat="inline"></div>\` — an always-open panel in the page.
+- Restyle with CSS on \`[data-ks-chat]\`: \`--ks-chat-accent\`, \`--ks-chat-on-accent\`, \`--ks-chat-bg\`, \`--ks-chat-text\`,
+  \`--ks-chat-radius\`, \`--ks-chat-font\`, \`--ks-chat-offset\`, \`--ks-chat-height\` (inline), and
+  \`[data-ks-chat]::part(bubble|panel|header|log|message|assistant|user|suggestions|suggestion|form|input|send|note)\`.
+
+## 2. Your own design (no JS needed)
+Write any markup inside \`data-ks-chat\`; Keystone fills the parts it finds. A terminal, a handwritten letter, a
+full-screen concierge, a chat inside the hero: go as far as the brand allows.
+\`\`\`html
+<div class="desk" data-ks-chat>
+  <button class="desk__bell" type="button" data-ks-chat-toggle data-ks="bell">Ring for help</button>
+  <div class="desk__card" data-ks-chat-panel hidden>
+    <h2 data-ks="@chat.name">Assistant</h2>
+    <button type="button" data-ks-chat-close aria-label="Close">×</button>
+    <div class="desk__log" data-ks-chat-log>
+      <div class="note note--them" data-ks-chat-message="assistant"><div data-ks-chat-text>Hello! How can I help?</div></div>
+      <div class="note note--you" data-ks-chat-message="user"><div data-ks-chat-text>Do you do weekends?</div></div>
+      <div class="dots" data-ks-chat-typing hidden><i></i><i></i><i></i></div>
+    </div>
+    <div data-ks-chat-suggestions><button type="button" data-ks-chat-suggestion>When are you open?</button></div>
+    <form data-ks-chat-form>
+      <input name="message" placeholder="Ask anything" aria-label="Your question">
+      <button data-ks="send">Send</button>
+    </form>
+  </div>
+</div>
+\`\`\`
+- Needed: \`form[data-ks-chat-form]\` with \`[name=message]\`, and \`data-ks-chat-log\` with one \`data-ks-chat-message="assistant"\`
+  and one \`="user"\` sample. The samples are the templates for real messages; words go in \`data-ks-chat-text\` (use a
+  \`<div>\`: answers can have lists, links and bold, so style \`a\`, \`ul\`, \`strong\` in it). The welcome message is added for you.
+- Optional: \`-toggle\` + \`-panel\` (opens and closes; leave both out for an always-open chat), \`-close\`, \`-reset\`, \`-typing\`,
+  \`-suggestions\` (one sample button becomes the starter questions).
+- Sample messages and suggestions don't need \`data-ks\`; every other word does, as usual.
+- To animate opening, leave \`hidden\` off the panel and style from the state on the \`data-ks-chat\` element:
+  \`[data-ks-chat-visible="true|false"]\`, \`[data-ks-chat-state="idle|thinking|answering|error"]\`, \`[data-ks-chat-started]\`
+  (the visitor has written). A closed panel can't be clicked or focused, but you must hide it.
+- A \`position: fixed\` design must not sit inside an element with transform, filter or a low z-index.
+
+## 3. Anything else: ks.chat in your JS
+\`<div data-ks-chat="headless">…</div>\` has no required parts, or skip the markup altogether. Section and global JS get:
+- \`await ks.chat.send(text, { onText(soFar) {} })\` → \`{ role, text }\` — onText runs as the answer streams in.
+- \`ks.chat.messages()\`, \`state()\`, \`isOpen()\`, \`open()\`, \`close()\`, \`toggle()\`, \`reset()\`, \`name\`, \`welcome\`, \`suggestions\`, \`enabled\`.
+- \`ks.chat.render(element, text)\` puts an answer in an element with its links and lists. Never use innerHTML for messages.
+- \`ks.chat.on("message" | "text" | "answer" | "state" | "open" | "close" | "reset", fn)\` → unsubscribe function.
+Use it for characters that react, voice, WebGL, search bars that answer. If \`!ks.chat.enabled\` (the owner turned it off),
+hide your UI. Text typed by JS isn't editable by the owner, so keep labels in the markup.
+
+## Anywhere on the page
+\`data-ks-chat-open\` on any button opens the chat. \`data-ks-chat-suggestion="Do you offer financing?"\` opens it and asks
+that (without a value, it asks the button's own text): put these next to prices, services, or a tricky FAQ.
+
+## Rules
+- Visitors must be able to tell it's an AI: keep "AI" or "assistant" in the name or a small note near the form.
+- One conversation is shared by every chat on the site and follows the visitor between pages.
+- Previews show a sample answer; use ask_chatbot for real ones.
+- Links in answers go to real pages, so good pages make a good chatbot.`;
+
 const example = `# Example section
 
 \`\`\`html
@@ -373,7 +454,7 @@ export default (root) => {
 </script>
 \`\`\``;
 
-const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, membership, forms, scripts, quality, workflow, example };
+const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, membership, chatbot, forms, scripts, quality, workflow, example };
 
 export function getGuide(topic?: string): string {
   if (topic === 'all') return GUIDE_TOPICS.map((t) => TOPICS[t]).join('\n\n---\n\n');

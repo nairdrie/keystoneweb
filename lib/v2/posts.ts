@@ -59,7 +59,7 @@ async function uniqueSlug(ctx: OpsContext, base: string, exceptId?: string): Pro
   throw new OpError('Could not find a free slug for this post');
 }
 
-async function moderate(ctx: OpsContext, ownerId: string, text: string) {
+export async function moderate(ctx: OpsContext, ownerId: string, text: string, what = 'post') {
   const { scanText } = await import('@/lib/moderation/text-scan');
   const result = await scanText(text);
   if (!result.flagged) return;
@@ -68,7 +68,7 @@ async function moderate(ctx: OpsContext, ownerId: string, text: string) {
     { ...result, severity: 'review' as const },
     { siteId: ctx.siteId, userId: ownerId, ipAddress: null, contentType: 'text', contentRef: null, contentHash: null },
   ).catch(() => {});
-  throw new OpError('This post was blocked by the content policy.', 422);
+  throw new OpError(`This ${what} was blocked by the content policy.`, 422);
 }
 
 export async function opUpsertPosts(ctx: OpsContext, ownerId: string, posts: PostInput[]) {

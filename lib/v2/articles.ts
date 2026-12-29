@@ -14,6 +14,8 @@ import type { MemberVisitor } from '@/lib/membership/access';
 import { collectionsIn, fetchCollections, pageSectionHtmls, POST_PATH_PREFIX, type ArticleMeta, type CollectionData } from './collections';
 import { findPageByPath, pageIsPersonalized, pagePath, platformPalette, renderPage, type RenderedPage, type RenderOptions } from './render';
 import { escapeHtml, safeSrc } from './sanitize';
+import { siteUsesChat } from './chat/markup';
+import { publicChatbotFor } from './chat/settings';
 
 export function articleTemplate(bundle: SiteBundle): PageRecord | null {
   return bundle.pages.find((p) => p.template === 'post') || null;
@@ -48,7 +50,8 @@ type BaseOptions = Omit<RenderOptions, 'collections' | 'article' | 'bodyOverride
 };
 
 /** Render any path of a v2 site: a page, an article, or not found. */
-export async function renderSitePath(db: Db, bundle: SiteBundle, siteId: string, pathname: string, baseOptions: BaseOptions): Promise<RenderedPage & { collections?: CollectionData; personalized?: boolean }> {
+export async function renderSitePath(db: Db, siteBundle: SiteBundle, siteId: string, pathname: string, baseOptions: BaseOptions): Promise<RenderedPage & { collections?: CollectionData; personalized?: boolean }> {
+  const bundle = siteUsesChat(siteBundle) ? { ...siteBundle, chat: await publicChatbotFor(db, siteBundle) } : siteBundle;
   const { resolveVisitor, ...base } = baseOptions;
   const postSlug = postSlugFromPath(pathname);
   if (postSlug) {

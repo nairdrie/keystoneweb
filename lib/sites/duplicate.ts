@@ -231,5 +231,19 @@ async function copyV2Design(
     const { error } = await admin.from('v2_content').insert(contentRows.slice(i, i + 500));
     if (error) return error.message;
   }
+
+  // The chatbot's setup and knowledge come along; conversations stay with the original.
+  const [chatbot, knowledge] = await Promise.all([
+    admin.from('v2_chatbots').select('enabled, name, welcome, suggestions, instructions, owner_edited').eq('site_id', sourceSiteId).maybeSingle(),
+    admin.from('v2_chatbot_knowledge').select('title, content, source').eq('site_id', sourceSiteId).order('created_at', { ascending: true }),
+  ]);
+  if (chatbot.data) {
+    const { error } = await admin.from('v2_chatbots').insert({ ...chatbot.data, site_id: newSiteId });
+    if (error) return error.message;
+  }
+  if (knowledge.data?.length) {
+    const { error } = await admin.from('v2_chatbot_knowledge').insert(knowledge.data.map((row) => ({ ...row, site_id: newSiteId })));
+    if (error) return error.message;
+  }
   return null;
 }

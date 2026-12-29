@@ -40,6 +40,8 @@ import { COLLECTION_FIELDS } from './collections';
 import { listPosts, opUpsertPosts, type PostInput } from './posts';
 import { articleTemplate, postIndexPage } from './articles';
 import { listPrintfulProducts, storeReadiness, upsertProducts } from './store-setup';
+import { opAddChatbot, opAskChatbot, opGetChatbot } from './chat/ops';
+import { CHAT_LIMITS, opConfigureChatbot, type ChatbotInput } from './chat/settings';
 import { opConfigureMembership, opGetMembership, opUpsertMembershipPackages, type MembershipSettingsInput, type PackageInput } from './membership';
 
 type Json = Record<string, unknown>;
@@ -982,6 +984,87 @@ export const TOOLS: ToolDef[] = [
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
       return opUpsertMembershipPackages(ops, (Array.isArray(args.packages) ? args.packages : []) as PackageInput[]);
+    },
+  },
+  {
+    name: 'get_chatbot',
+    title: 'See the AI chatbot',
+    description: 'The site\'s AI chatbot: which pages have it (draft and live), its settings and custom knowledge, everything it knows (each page, services, products, …, and what didn\'t fit), questions from visitors it could not answer, and answers used this month. See get_guide topic "chatbot".',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: { type: 'object', properties: siteIdProp, required: ['site_id'] },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opGetChatbot(ops);
+    },
+  },
+  {
+    name: 'add_chatbot',
+    title: 'Add the AI chatbot',
+    description: 'Put Keystone\'s ready-made AI chatbot on the draft. It answers visitors from the whole site and needs no setup. Default: a floating bubble on every page (added to the footer). Give pages for chosen pages only; style "inline" is a chat panel within the page. Want your own design? Write the markup yourself with put_section instead (get_guide topic "chatbot").',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        style: { type: 'string', enum: ['bubble', 'inline'], description: 'Default bubble.' },
+        pages: { type: 'array', items: { type: 'string' }, description: 'Page slugs. Omit for every page (bubble only).' },
+        position: { type: 'string', enum: ['right', 'left'], description: 'Bubble corner. Default right.' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return withPreview(ops.siteId, await opAddChatbot(ops, args as { style?: string; pages?: string[]; position?: string }));
+    },
+  },
+  {
+    name: 'configure_chatbot',
+    title: 'Set up the AI chatbot',
+    description: 'Give the chatbot custom context and a personality. It already reads every public page, the business details, services, products, memberships and blog posts, so add knowledge only for what the site does not say (policies, service area, how quotes work, answers to unanswered_questions). Changes apply to the live chatbot right away, without publishing. Only write facts the owner or their material gave you. Values the owner set are skipped unless force: true (only if the human asked).',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        enabled: { type: 'boolean', description: 'false takes the chatbot off the live site.' },
+        name: str(`The assistant's name (max ${CHAT_LIMITS.name}). Default "<Site> assistant".`),
+        welcome: str(`First message visitors see (max ${CHAT_LIMITS.welcome}).`),
+        suggestions: { type: 'array', items: { type: 'string' }, description: `Up to ${CHAT_LIMITS.suggestions} starter questions shown as buttons. Replaces the list.` },
+        instructions: str(`How it should behave: tone, what to promote, when to send people to the phone or booking page, what to avoid (max ${CHAT_LIMITS.instructions}). Never shown to visitors. Put facts in knowledge.`),
+        knowledge: {
+          type: 'array',
+          description: `Facts to add, one topic per entry (${CHAT_LIMITS.knowledgeEntries} entries, ${CHAT_LIMITS.knowledgeTotal / 1000}K characters in all). An entry with an existing id or title is updated.`,
+          items: { type: 'object', properties: { id: str('Existing entry to change.'), title: str('Topic, e.g. "Refund policy".'), content: str(`Plain text (max ${CHAT_LIMITS.knowledgeContent}).`) } },
+        },
+        remove_knowledge: { type: 'array', items: { type: 'string' }, description: 'Ids of entries to delete.' },
+        force: { type: 'boolean', description: 'Also change what the owner set themselves. Only when the human asked for it.' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opConfigureChatbot(ops, args as ChatbotInput, { force: !!args.force });
+    },
+  },
+  {
+    name: 'ask_chatbot',
+    title: 'Try the AI chatbot',
+    description: 'Ask the chatbot a question as a visitor would and get its real answer, to check what it knows and how it sounds. answered: false means the site does not cover the question: add it with configure_chatbot. Limit 100 test questions a day per site.',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        question: { type: 'string' },
+        conversation_id: str('From an earlier answer, to ask a follow-up.'),
+        source: { type: 'string', enum: ['draft', 'live'], description: 'Answer from the draft or the live site. Default: live if published.' },
+      },
+      required: ['site_id', 'question'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opAskChatbot(ops, args as { question: string; conversation_id?: string; source?: string });
     },
   },
   {

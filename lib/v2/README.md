@@ -173,6 +173,30 @@ classic AI Builder limits (staff exempt; refunded if nothing happened). Env: `AI
 
 Try it locally without Supabase: `npx tsx scripts/dev-v2-archie.ts` (port 3200; prints the editor URL and a session cookie).
 
+## AI chatbot
+
+An assistant for a site's visitors, on any page an agent (or `add_chatbot`, or the owner in Admin → Chat) puts it.
+Code in `lib/v2/chat/`, browser side in `public/ks/chat.js`, tables in migration 103 (nothing is shared with the
+classic chat block and its `chat_*` tables).
+
+- **Markup**: `data-ks-chat` (contract in the guide, topic "chatbot"). Empty = Keystone's ready-made design in a shadow
+  root; with children = the agent's own design, which `chat.js` wires up; `ks.chat` for anything else. The compiler checks
+  that a custom design has the parts it needs. `markup.ts` decides which pages use it.
+- **Knowledge** (`knowledge.ts`): one text document built from the live release and live business data, about 120K
+  characters at most, plus the custom entries. It must only hold what a signed-out visitor can see: members-only pages and
+  sections, hidden sections, drafts, archived rows and stock counts are left out. Keep it deterministic: it is the cached
+  part of the prompt.
+- **Settings** (`settings.ts`): name, welcome, suggestions, instructions, on/off, knowledge entries. Live at once, not part
+  of releases. Owner-set values are protected from agents like page content. Public values are baked into the page config,
+  so they can take a minute (page cache) to show; "off" also stops `/api/v2/chat` immediately.
+- **Answers** (`answer.ts`, `POST /api/v2/chat`): streamed, model `CHATBOT_MODEL` (default Haiku), key `CHATBOT_API_KEY` or
+  `AI_BUILDER_API_KEY`. The model has no tools. It marks questions the knowledge doesn't cover; the mark is stripped and
+  the question shows up in Admin → Chat and `get_chatbot`.
+- **Limits** (`conversations.ts`): 8 a minute and 40 an hour per visitor; per site and month 1,000 (Basic) or 3,000 (Pro),
+  set with `CHATBOT_MONTHLY_BASIC` / `CHATBOT_MONTHLY_PRO`; at most a fifth of that in a day; 100 test questions a day.
+  Visitors are counted by a keyed hash of their IP address; the address isn't stored.
+- Previews show a sample answer (drafts run in an opaque origin and can't call the API).
+
 ## "Powered by Keystone" (required on every site)
 
 Enforced by the platform, so it holds for external MCP agents, Archie and our team alike:

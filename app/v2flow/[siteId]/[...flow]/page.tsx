@@ -14,6 +14,8 @@ import { parseHost } from '@/lib/env/domain';
 import { loadRelease, loadSiteRow } from '@/lib/v2/store';
 import { ENGINE_V2 } from '@/lib/v2/types';
 import { renderChrome } from '@/lib/v2/render';
+import { chromeUsesChat } from '@/lib/v2/chat/markup';
+import { publicChatbotFor } from '@/lib/v2/chat/settings';
 import ProductJsonLd from '@/app/components/ProductJsonLd';
 import FlowClient, { type FlowKind } from '../../FlowClient';
 
@@ -82,7 +84,7 @@ export default async function V2FlowPage({ params, searchParams }: { params: Pro
     allProducts = others || [];
   }
 
-  const chrome = renderChrome(bundle);
+  const chrome = renderChrome(chromeUsesChat(bundle) ? { ...bundle, chat: await publicChatbotFor(db, bundle) } : bundle);
   // The site's own scripts only run on the site's own domain, never on the app host.
   const host = (await headers()).get('host') || '';
   const onSiteHost = ['published', 'custom'].includes(parseHost(host).kind);
@@ -106,7 +108,7 @@ export default async function V2FlowPage({ params, searchParams }: { params: Pro
       />
       <div dangerouslySetInnerHTML={{ __html: chrome.footer }} />
       {onSiteHost && <div dangerouslySetInnerHTML={{ __html: chrome.modules }} />}
-      <Script src="/ks/runtime.js?v=5" strategy="afterInteractive" />
+      <Script src="/ks/runtime.js?v=6" strategy="afterInteractive" />
     </>
   );
 }
