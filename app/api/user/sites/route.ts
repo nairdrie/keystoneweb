@@ -1,15 +1,19 @@
 import { createClient } from '@/lib/db/supabase-server';
 import { NextRequest, NextResponse } from 'next/server';
+import { PUBLISHED_ROOT } from '@/lib/env/domain';
 
 interface UserSite {
   id: string;
   siteSlug?: string;
+  createdAt: string;
   updatedAt: string;
   businessType: string;
   category: string;
   isPublished: boolean;
   publishedDomain?: string;
   customDomain?: string;
+  /** The full address people visit: the custom domain, or the free subdomain. */
+  domain?: string;
 }
 
 /**
@@ -46,12 +50,14 @@ export async function GET(request: NextRequest) {
     const userSites: UserSite[] = sites.map(site => ({
       id: site.id,
       siteSlug: site.site_slug || undefined,
+      createdAt: site.created_at,
       updatedAt: site.updated_at,
       businessType: site.business_type,
       category: site.category,
       isPublished: site.is_published || false,
       publishedDomain: site.published_domain || undefined,
       customDomain: site.custom_domain || undefined,
+      domain: site.custom_domain || (site.published_domain ? `${site.published_domain}.${PUBLISHED_ROOT}` : undefined),
     }));
 
     return NextResponse.json({

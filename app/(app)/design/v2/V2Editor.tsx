@@ -12,9 +12,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Building2, Eye, FileText, History, LayoutDashboard, Loader2, Monitor, Paintbrush, Palette, PenLine, Rocket, Settings, Share2, Smartphone, Tablet,
+  Building2, ChevronDown, Eye, FileText, History, LayoutDashboard, Loader2, Monitor, Paintbrush, Palette, PenLine, Rocket, Settings, Share2, Smartphone, Tablet,
 } from 'lucide-react';
 import KeystoneLogo from '@/app/components/KeystoneLogo';
+import SiteSwitcherMenu from '@/app/components/SiteSwitcherMenu';
 import { hasPaidAccess } from '@/lib/subscription/access';
 import { editorOp, EditorApiError, loadEditorState, pagePath, type EditorState, type FieldInfo } from './api';
 import { BrandPanel, BusinessPanel, PagesPanel, type PanelActions, type RemoveKind } from './panels';
@@ -58,6 +59,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
   const [showHistory, setShowHistory] = useState(false);
   const [showRequest, setShowRequest] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [showSites, setShowSites] = useState(false);
   const [addAt, setAddAt] = useState<number | null>(null);
   const [contentOf, setContentOf] = useState<string | null>(null);
   const [archie, setArchie] = useState<ArchieOpen | null>(null);
@@ -162,16 +164,19 @@ export default function V2Editor({ siteId }: { siteId: string }) {
     return next;
   }, [refresh, toast]);
 
-  // Leaving the editor (logo, Admin): let a text field that is still focused
+  // Leaving the editor (logo, Admin, another site): let a text field that is still focused
   // send its last edit, and let queued saves finish, before navigating away.
   // Cmd/Ctrl/middle-click still opens a new tab straight away.
-  const leaveTo = useCallback(async (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    e.preventDefault();
+  const leave = useCallback(async (href: string) => {
     await new Promise((r) => setTimeout(r, 150));
     await queue.current.catch(() => {});
     router.push(href);
   }, [router]);
+  const leaveTo = useCallback(async (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    await leave(href);
+  }, [leave]);
 
   // Versions are read when a queued edit actually runs, so quick successive
   // clicks never look stale to the server — only someone else's change does.
@@ -518,9 +523,29 @@ export default function V2Editor({ siteId }: { siteId: string }) {
             <LayoutDashboard className="h-3 w-3" /> Admin
           </a>
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-slate-900">{state.site.title}</p>
-          <p className="truncate text-[11px] text-slate-500">{state.site.isPublished && state.site.domain ? state.site.domain : 'Not published yet'}</p>
+        <div data-site-switcher className="relative min-w-0">
+          <button
+            type="button"
+            onClick={() => setShowSites((v) => !v)}
+            aria-expanded={showSites}
+            title="Switch site"
+            className="flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-slate-100"
+          >
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold text-slate-900">{state.site.title}</span>
+              <span className="block truncate text-[11px] text-slate-500">{state.site.isPublished && state.site.domain ? state.site.domain : 'Not published yet'}</span>
+            </span>
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${showSites ? 'rotate-180' : ''}`} />
+          </button>
+          {showSites && (
+            <SiteSwitcherMenu
+              accent="blue"
+              currentSiteId={siteId}
+              onSelect={(id) => void leave(`/design?siteId=${encodeURIComponent(id)}`)}
+              onCreate={() => void leave('/onboarding')}
+              onClose={() => setShowSites(false)}
+            />
+          )}
         </div>
         <span className={`flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-500 transition-opacity ${saving > 0 ? 'opacity-100' : 'opacity-0'}`} role="status" aria-live="polite">
           <Loader2 className="h-3 w-3 animate-spin" /> {saving > 0 ? 'Saving…' : ''}
