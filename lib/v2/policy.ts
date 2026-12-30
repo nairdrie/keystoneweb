@@ -31,6 +31,8 @@ export const GLOBAL_BINDINGS = [
   '@site.name',
   '@site.logo',
   '@site.year',
+  '@chat.name',
+  '@chat.welcome',
 ] as const;
 
 export const SECTION_KEY_RE = /^[a-z][a-z0-9-]{0,47}$/;

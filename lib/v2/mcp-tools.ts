@@ -31,13 +31,20 @@ import {
 import { loadDraftBundle, loadSiteRow, type Db } from './store';
 import { draftUrl } from './preview-token';
 import { checkPublishEligibility, publishV2Site, resolveSubdomain } from './publish';
-import { importImageFromUrl, searchStockPhotos } from './media';
+import { importFavicon, importImageBuffer, importImageFromUrl, listSiteImages, searchStockPhotos } from './media';
+import { createUploadToken, uploadUrl, UPLOAD_TTL_DEFAULT, UPLOAD_TTL_MAX } from './upload-token';
 import { exportLegacySite } from './legacy';
-import { escapeHtml, safeSrc, toPlainText } from './sanitize';
+import { escapeHtml, toPlainText } from './sanitize';
 import { captureScreenshots, type ViewportName } from './screenshot';
 import { COLLECTION_FIELDS } from './collections';
 import { listPosts, opUpsertPosts, type PostInput } from './posts';
 import { articleTemplate, postIndexPage } from './articles';
+import { listPrintfulProducts, storeReadiness, upsertProducts } from './store-setup';
+import { opAddChatbot, opAskChatbot, opGetChatbot } from './chat/ops';
+import { CHAT_LIMITS, opConfigureChatbot, type ChatbotInput } from './chat/settings';
+import { STATIC_TOOLS } from '@/lib/static/tools';
+import { staticHostingEnabled } from '@/lib/static/store';
+import { opConfigureMembership, opGetMembership, opUpsertMembershipPackages, type MembershipSettingsInput, type PackageInput } from './membership';
 
 type Json = Record<string, unknown>;
 
@@ -46,13 +53,17 @@ export interface ToolContext {
   auth: TokenIdentity;
 }
 
-interface ToolDef {
+export interface ToolDef {
   name: string;
   title: string;
   description: string;
   scope: TokenScope;
   readOnly?: boolean;
   staffOnly?: boolean;
+  /** Destructive in the MCP sense (a hint for clients), beyond the ones listed in toolList(). */
+  destructive?: boolean;
+  /** Only for accounts with this feature turned on. */
+  feature?: 'static';
   inputSchema: Json;
   run: (args: Json, ctx: ToolContext) => Promise<unknown>;
 }
@@ -113,9 +124,19 @@ const businessSchema = {
     country: str('ISO country code, e.g. "CA".'),
     hours: { type: 'array', items: { type: 'string' }, description: 'Opening hours lines, e.g. "Mo-Fr 08:00-17:00".' },
     logo: str('Logo image URL (import it with import_media first).'),
-    favicon: str('Favicon image URL.'),
+    favicon: str('Favicon image URL. Prefer set_favicon, which makes any image, SVG or .ico into a proper square icon.'),
   },
 };
+
+const MAX_BASE64_BYTES = 3 * 1024 * 1024;
+
+/** import_media's data_base64: plain base64 or a data: URL, size-capped (MCP requests are small). */
+function decodeBase64Image(raw: string): Buffer {
+  const body = raw.trim().replace(/^data:[^;,]*;base64,/i, '').replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(body)) throw new OpError('data_base64 is not valid base64');
+  if (body.length * 0.75 > MAX_BASE64_BYTES + 4) throw new OpError('data_base64 is over 3 MB: use create_upload_link for bigger files');
+  return Buffer.from(body, 'base64');
+}
 
 // ── tools ───────────────────────────────────────────────────────────────────
 
@@ -344,6 +365,11 @@ export const TOOLS: ToolDef[] = [
           enum: ['post', 'none'],
           description: '"post" makes this page the article layout used for every blog post at /blog/<slug> (see get_guide topic "business"). "none" turns that off.',
         },
+        access: {
+          type: ['object', 'null'],
+          description: 'Members-only page (Keystone membership, get_guide topic "membership"): { "members": true } for any active member, or add "packages": [package ids] to limit it. null makes the page public again. Enforced on the server; the page leaves the sitemap.',
+          properties: { members: { type: 'boolean' }, packages: { type: 'array', items: { type: 'string' } } },
+        },
         sections: {
           type: 'array',
           items: {
@@ -352,6 +378,11 @@ export const TOOLS: ToolDef[] = [
               section: str('Section design key.'),
               id: str('Stable instance id, e.g. "home-hero". Reuse it to keep content.'),
               hidden: { type: 'boolean' },
+              audience: {
+                type: 'string',
+                enum: ['everyone', 'members', 'guests'],
+                description: 'Who receives this section (server-side). Default: everyone on public pages, members on members-only pages. "guests" = visitors without access (e.g. a sign-in panel).',
+              },
               content: { type: 'object', description: 'path → value, e.g. { "title": "…", "items": [ { "name": "…" } ] }' },
             },
             required: ['section'],
@@ -365,7 +396,11 @@ export const TOOLS: ToolDef[] = [
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
       const slug = String(args.slug);
-      const input = { ...args, ...(args.template !== undefined ? { template: args.template === 'post' ? 'post' : null } : {}) };
+      const input = {
+        ...args,
+        ...(args.template !== undefined ? { template: args.template === 'post' ? 'post' : null } : {}),
+        ...(args.access !== undefined ? { access: args.access && typeof args.access === 'object' ? args.access : null } : {}),
+      };
       return withPreview(ops.siteId, await opPutPage(ops, input as never, { force: !!args.force }), slug === 'home' ? '/' : `/${slug}`);
     },
   },
@@ -458,22 +493,119 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'import_media',
     title: 'Import an image',
-    description: 'Download an image (https URL) into the site\'s media library: re-encoded, resized to ≤2400px, moderated. Use the returned URL in your HTML/content.',
+    description: 'Add an image to the site\'s media library: re-encoded, resized to ≤2400px, moderated. Use the returned URL in your HTML/content. Pass url (https) for an image already online, or data_base64 (the file\'s bytes, base64, ≤3 MB decoded) if your client gives you the file itself. Most chat apps do not pass attached images to tools: if you only see the owner\'s image in the conversation and have neither, use create_upload_link.',
     scope: 'sites:write',
     inputSchema: {
       type: 'object',
-      properties: { ...siteIdProp, url: { type: 'string' }, name: { type: 'string' }, unsplash_download_location: { type: 'string' } },
-      required: ['site_id', 'url'],
+      properties: {
+        ...siteIdProp,
+        url: str('https URL of the image. Give url or data_base64.'),
+        data_base64: str('The image file itself, base64-encoded (a data: URL is also accepted). Max 3 MB decoded; larger files go through create_upload_link.'),
+        name: str('File name, e.g. "storefront.jpg".'),
+        unsplash_download_location: { type: 'string' },
+      },
+      required: ['site_id'],
     },
     run: async (args, ctx) => {
       const { site } = await siteContext(args, ctx);
+      const ownerUserId = site.user_id || ctx.auth.userId;
+      if (typeof args.data_base64 === 'string' && args.data_base64) {
+        return importImageBuffer(ctx.db, { siteId: site.id, ownerUserId, data: decodeBase64Image(args.data_base64), name: args.name as string | undefined });
+      }
+      if (!args.url) throw new OpError('Pass url (https) or data_base64');
       return importImageFromUrl(ctx.db, {
         siteId: site.id,
-        ownerUserId: site.user_id || ctx.auth.userId,
+        ownerUserId,
         url: String(args.url),
         name: args.name as string | undefined,
         unsplashDownloadLocation: args.unsplash_download_location as string | undefined,
       });
+    },
+  },
+  {
+    name: 'create_upload_link',
+    title: 'Get an image upload link',
+    description: 'For images that are not online yet — a photo or logo the owner attached in this chat, or has on their phone/computer. Tool calls cannot carry attachments, so give the owner the returned upload_page_url to open and drop their images into; or, if you can run shell commands and have the file, POST it yourself (see curl_example). Uploads are re-encoded, resized and moderated like import_media and land in the site\'s media library; then call list_media (pass since = created_at) to get their URLs.',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: { ...siteIdProp, hours: { type: 'number', description: `Link lifetime in hours (default ${UPLOAD_TTL_DEFAULT / 3600}, max ${UPLOAD_TTL_MAX / 3600}).` } },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { site } = await siteContext(args, ctx, { requireV2: false });
+      const ownerUserId = site.user_id || ctx.auth.userId;
+      const hours = Number(args.hours);
+      const ttl = Number.isFinite(hours) && hours > 0 ? hours * 3600 : UPLOAD_TTL_DEFAULT;
+      const createdAt = new Date().toISOString();
+      const { token, expiresAt } = await createUploadToken(site.id, ownerUserId, ttl);
+      const url = uploadUrl(APP_URL, token);
+      return {
+        upload_page_url: url,
+        api_upload_url: url,
+        curl_example: `curl -sS -F "file=@photo.jpg" -F "file=@logo.png" "${url}"`,
+        created_at: createdAt,
+        expires_at: expiresAt.toISOString(),
+        max_files_per_request: 10,
+        max_request_bytes: 4_000_000,
+        note: 'Share upload_page_url with the owner (it works on phones too) and ask them to tell you when they are done, then call list_media with since = created_at. A POST to api_upload_url returns the image URLs directly; keep each request under ~4 MB (send files one at a time, or shrink large photos first).',
+      };
+    },
+  },
+  {
+    name: 'list_media',
+    title: 'List the site\'s images',
+    description: 'Images in the site\'s media library, newest first: ones the owner uploaded (in the editor or through create_upload_link) and ones imported with import_media. Use the returned URLs directly in content and HTML; no need to import them again.',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        since: str('Only images added after this ISO date-time (e.g. create_upload_link\'s created_at).'),
+        limit: { type: 'number', description: 'Max results (default 30, max 100).' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { site } = await siteContext(args, ctx, { requireV2: false });
+      const images = await listSiteImages(ctx.db, site.id, { since: args.since ? String(args.since) : undefined, limit: Number(args.limit) || undefined });
+      return { images, count: images.length };
+    },
+  },
+  {
+    name: 'set_favicon',
+    title: 'Set the favicon',
+    description: "Set the icon shown in the browser tab, bookmarks and search results. Pass exactly one source: url (an https PNG/JPG/WebP/GIF/SVG/ICO, e.g. the business's old /favicon.ico), svg (SVG markup you design — a simple mark or initial in the brand colours reads best at 16px), or image_base64 (the bytes of a local image file). The image is made square (padded with transparency, never cropped) and saved as a 512px PNG. use_logo: true removes the custom favicon so the site logo is used instead. Takes effect in the draft right away and on the live site at the next publish.",
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        url: str('https URL of an image or .ico to import.'),
+        svg: str('SVG markup (self-contained: no external images, fonts or links). Use a square viewBox.'),
+        image_base64: str('Base64 file bytes (a data: URI is fine), max 2MB.'),
+        name: str('File name hint, e.g. "favicon".'),
+        use_logo: { type: 'boolean', description: 'Remove the custom favicon and fall back to the site logo.' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops, site } = await siteContext(args, ctx);
+      if (args.use_logo === true) {
+        await opUpdateBusiness(ops, { favicon: null });
+        return { ok: true, favicon: null, note: 'The site logo is used as the favicon.' };
+      }
+      const icon = await importFavicon(ctx.db, {
+        siteId: site.id,
+        ownerUserId: site.user_id || ctx.auth.userId,
+        url: args.url as string | undefined,
+        svg: args.svg as string | undefined,
+        base64: args.image_base64 as string | undefined,
+        name: args.name as string | undefined,
+      });
+      await opUpdateBusiness(ops, { favicon: icon.url });
+      return { ok: true, favicon: icon.url, width: icon.width, height: icon.height, format: icon.format };
     },
   },
   {
@@ -548,7 +680,7 @@ export const TOOLS: ToolDef[] = [
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
       const [products, services, settings, posts, bundle] = await Promise.all([
-        ctx.db.from('products').select('id, name, price_cents, currency, category, status, is_active, is_featured, images').eq('site_id', ops.siteId).eq('is_archived', false).order('sort_order').limit(200),
+        ctx.db.from('products').select('id, name, price_cents, currency, category, status, is_active, is_featured, images, variants, options, vendor_id, fulfillment_provider').eq('site_id', ops.siteId).eq('is_archived', false).order('sort_order').limit(200),
         ctx.db.from('booking_services').select('id, name, price_cents, duration_minutes, status, is_active, is_featured').eq('site_id', ops.siteId).eq('is_archived', false).order('sort_order').limit(200),
         ctx.db.from('booking_settings').select('site_id').eq('site_id', ops.siteId).maybeSingle(),
         listPosts(ops),
@@ -635,7 +767,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'upsert_products',
     title: 'Add or update products',
-    description: 'Create or update store products (name, description, price, images, category). Pass id to update. Import images with import_media first. Variants, shipping, taxes and payments are managed by the owner in Admin → Ecommerce.',
+    description: 'Create or update store products: name, description, price, images, category, variants (same-price choices such as colour), options (required choices that can add to the price, such as a 2XL that costs $3 more) and fulfillment (who ships it). New products are published at /product/<id>. Pass id to update: only the fields you pass change. Import images with import_media first. Before creating products, ask the owner how they will fulfill orders (they ship themselves, a vendor ships, or Printful prints and ships); for Printful, the owner connects it first (get_store_readiness gives the link), then create each product from list_printful_products with fulfillment { provider: "printful", printful_product_id }: Keystone reads its variants, prices and mockups from Printful (leave price_cents, variants, options and images out). Shipping zones, taxes and payments are the owner\'s, in Admin → Ecommerce; finish with get_store_readiness.',
     scope: 'sites:write',
     inputSchema: {
       type: 'object',
@@ -646,56 +778,91 @@ export const TOOLS: ToolDef[] = [
           items: {
             type: 'object',
             properties: {
-              id: str('Existing product id to update.'),
-              name: { type: 'string' },
+              id: str('Existing product id to update (omit to create).'),
+              name: str('Required for new products (Printful products default to their Printful name).'),
               description: { type: 'string' },
-              price_cents: { type: 'number' },
+              price_cents: { type: 'number', description: 'Base price: the cheapest choice. Required for new non-Printful products.' },
               compare_at_cents: { type: 'number', description: 'Original price, to show a sale.' },
+              currency: str('ISO code, default CAD.'),
               images: { type: 'array', items: { type: 'string' } },
               category: { type: 'string' },
               featured: { type: 'boolean' },
-              inventory_count: { type: 'number', description: 'Omit for untracked stock.' },
+              inventory_count: { type: ['number', 'null'], description: 'Omit (or null) for untracked stock.' },
+              weight_grams: { type: 'number', description: 'Needed when the owner uses carrier-calculated shipping.' },
               sort_order: { type: 'number' },
+              slug: str('Optional URL-safe handle (default: from the name). Made unique per site; the product page is /product/<id>.'),
+              variants: {
+                type: 'array',
+                description: 'Same-price choices the shopper picks, e.g. [{ "name": "Colour", "options": ["Black", "White"] }].',
+                items: { type: 'object', properties: { name: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['name', 'options'] },
+              },
+              options: {
+                type: 'array',
+                description: 'Required choices that can change the price, e.g. [{ "name": "Size", "values": [{ "label": "M", "priceModifierCents": 0 }, { "label": "2XL", "priceModifierCents": 300 }], "defaultIndex": 0 }]. Modifiers are added to price_cents and cannot be negative.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    values: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, priceModifierCents: { type: 'number' } }, required: ['label'] } },
+                    defaultIndex: { type: 'number' },
+                  },
+                  required: ['name', 'values'],
+                },
+              },
+              fulfillment: {
+                type: 'object',
+                description: 'Who fulfills it. "self": the owner ships (default). "vendor": one of the site\'s vendors (vendor_id). "printful": Printful prints and ships it automatically when an order is paid (printful_product_id from list_printful_products; needs the owner\'s Printful connection). Linking an existing product to Printful replaces its price, variants and options with Printful\'s.',
+                properties: {
+                  provider: { type: 'string', enum: ['self', 'vendor', 'printful'] },
+                  vendor_id: { type: 'string' },
+                  printful_product_id: { type: 'number' },
+                },
+                required: ['provider'],
+              },
             },
-            required: ['name', 'price_cents'],
           },
         },
       },
       required: ['site_id', 'products'],
     },
     run: async (args, ctx) => {
-      const { ops } = await siteContext(args, ctx);
+      const { site } = await siteContext(args, ctx);
       const list = Array.isArray(args.products) ? (args.products as Json[]).slice(0, 100) : [];
       if (!list.length) throw new OpError('products is required');
-      const results = [];
-      for (const [i, p] of list.entries()) {
-        const images = (Array.isArray(p.images) ? p.images : []).map((u) => safeSrc(u)).filter(Boolean).slice(0, 10);
-        const row: Json = {
-          site_id: ops.siteId,
-          name: toPlainText(String(p.name || '')).slice(0, 160),
-          description: toPlainText(String(p.description || '')).slice(0, 5000) || null,
-          price_cents: Math.max(0, Math.round(Number(p.price_cents) || 0)),
-          compare_at_cents: p.compare_at_cents ? Math.max(0, Math.round(Number(p.compare_at_cents))) : null,
-          images,
-          category: p.category ? toPlainText(String(p.category)).slice(0, 80) : null,
-          is_featured: !!p.featured,
-          sort_order: Number.isFinite(Number(p.sort_order)) ? Number(p.sort_order) : i,
-          is_active: true,
-          status: 'published',
-        };
-        if (p.inventory_count !== undefined) row.inventory_count = Math.max(0, Math.round(Number(p.inventory_count) || 0));
-        if (!row.name) throw new OpError(`products[${i}].name is required`);
-        if (p.id) {
-          const { data, error } = await ctx.db.from('products').update(row).eq('id', String(p.id)).eq('site_id', ops.siteId).select('id').maybeSingle();
-          if (error || !data) throw new OpError(`Could not update product ${p.id}: ${error?.message || 'not found'}`);
-          results.push({ id: data.id, updated: true });
-        } else {
-          const { data, error } = await ctx.db.from('products').insert(row).select('id').single();
-          if (error) throw new OpError(`Could not create product "${row.name}": ${error.message}`, 500);
-          results.push({ id: data.id, created: true });
-        }
-      }
-      return { products: results };
+      return upsertProducts(ctx.db, site, ctx.auth.userId, list);
+    },
+  },
+  {
+    name: 'list_printful_products',
+    title: 'List Printful products',
+    description: 'The products in the site\'s connected Printful store (the owner designs them in Printful): Printful product id, name, choices (colours, sizes), retail price range and mockup image URLs, and which Keystone product each is already linked to. Use the ids with upsert_products fulfillment { provider: "printful", printful_product_id }. Needs the owner\'s Printful connection (Admin → Ecommerce → Fulfillment).',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        offset: { type: 'number' },
+        limit: { type: 'number', description: 'Default 20 (max 20 with details, 100 without).' },
+        details: { type: 'boolean', description: 'Default true: include choices, prices and mockups (one Printful request per product).' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { site } = await siteContext(args, ctx, { requireV2: false });
+      return listPrintfulProducts(ctx.db, site.id, { offset: Number(args.offset) || 0, limit: Number(args.limit) || 20, details: args.details !== false });
+    },
+  },
+  {
+    name: 'get_store_readiness',
+    title: 'Check what the store still needs',
+    description: 'A checklist of what the store needs before it can sell, each step with its status and a link into Keystone Admin: payments connected and on, shipping zones, sales tax, products published, fulfillment for every product (owner / vendor / Printful) with Printful connection and order problems, order emails, and whether the design shows the products. Use it after setting up products and tell the owner the remaining steps with their links. Payment onboarding is always the owner\'s: give them the link, never try to complete it.',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: { type: 'object', properties: siteIdProp, required: ['site_id'] },
+    run: async (args, ctx) => {
+      const { site } = await siteContext(args, ctx, { requireV2: false });
+      return storeReadiness(ctx.db, site.id);
     },
   },
   {
@@ -732,6 +899,178 @@ export const TOOLS: ToolDef[] = [
     run: async (args, ctx) => {
       const { ops, site } = await siteContext(args, ctx);
       return opUpsertPosts(ops, site.user_id || ctx.auth.userId, (Array.isArray(args.posts) ? args.posts : []) as PostInput[]);
+    },
+  },
+  {
+    name: 'get_membership',
+    title: 'Get membership setup',
+    description: 'Keystone membership for the site: packages (ids for put_page access and /signup?package=<id> links), sign-up form, settings, whether Stripe is connected, member counts (never personal data), which pages and sections are members-only, and the hosted /signin, /signup, /member and /forgot-password pages. See get_guide topic "membership".',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: { type: 'object', properties: siteIdProp, required: ['site_id'] },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opGetMembership(ops);
+    },
+  },
+  {
+    name: 'configure_membership',
+    title: 'Set up membership sign-up',
+    description: 'Turn on Keystone membership and set the sign-up form (stages of fields; email and password are always included), email verification, the owner\'s notification email, privacy policy link and marketing opt-in text. Only change settings the owner asked for once they run it; members, emails and payments are theirs in Admin → Users.',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        require_email_verification: { type: 'boolean', description: 'Members confirm their email before they get access (default true).' },
+        notification_email: str('Where the owner is told about new members.'),
+        privacy_policy_url: str('https:// or /path, linked from the sign-up form.'),
+        marketing_opt_in_label: str('Checkbox text for email updates, e.g. "Send me CAPN news and events".'),
+        signup_form: {
+          type: 'array',
+          description: 'Replaces the sign-up form. Stages are steps of the form.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              fields: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    key: str('"email", "password", "name", "country", "province" are built in; anything else is saved as a custom field.'),
+                    label: { type: 'string' },
+                    type: { type: 'string', enum: ['text', 'email', 'password', 'tel', 'number', 'date', 'url', 'textarea', 'select', 'multiselect', 'checkbox'] },
+                    required: { type: 'boolean' },
+                    options: { type: 'array', items: { type: 'string' }, description: 'For select / multiselect.' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opConfigureMembership(ops, args as MembershipSettingsInput);
+    },
+  },
+  {
+    name: 'upsert_membership_packages',
+    title: 'Add or update membership packages',
+    description: 'Create or update the membership packages people join (e.g. Regular, Student, Associate): name, description, price, billing (month / year / one_time / free), trial days, feature bullets. Paid packages are created on the owner\'s connected Stripe account (free ones need no Stripe). A package\'s price can\'t change later: create a new one and set active: false on the old. Pass id to update.',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        packages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: str('Existing package id to update.'),
+              name: { type: 'string' },
+              description: { type: 'string' },
+              price_cents: { type: 'number', description: '0 = free.' },
+              currency: str('ISO code, default CAD.'),
+              billing_interval: { type: 'string', enum: ['month', 'year', 'one_time', 'free'] },
+              trial_days: { type: 'number' },
+              features: { type: 'array', items: { type: 'string' } },
+              active: { type: 'boolean', description: 'false hides it from sign-up (existing members keep it).' },
+              sort_order: { type: 'number' },
+            },
+          },
+        },
+      },
+      required: ['site_id', 'packages'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opUpsertMembershipPackages(ops, (Array.isArray(args.packages) ? args.packages : []) as PackageInput[]);
+    },
+  },
+  {
+    name: 'get_chatbot',
+    title: 'See the AI chatbot',
+    description: 'The site\'s AI chatbot: which pages have it (draft and live), its settings and custom knowledge, everything it knows (each page, services, products, …, and what didn\'t fit), questions from visitors it could not answer, and answers used this month. See get_guide topic "chatbot".',
+    scope: 'sites:read',
+    readOnly: true,
+    inputSchema: { type: 'object', properties: siteIdProp, required: ['site_id'] },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opGetChatbot(ops);
+    },
+  },
+  {
+    name: 'add_chatbot',
+    title: 'Add the AI chatbot',
+    description: 'Put Keystone\'s ready-made AI chatbot on the draft. It answers visitors from the whole site and needs no setup. Default: a floating bubble on every page (added to the footer). Give pages for chosen pages only; style "inline" is a chat panel within the page. Want your own design? Write the markup yourself with put_section instead (get_guide topic "chatbot").',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        style: { type: 'string', enum: ['bubble', 'inline'], description: 'Default bubble.' },
+        pages: { type: 'array', items: { type: 'string' }, description: 'Page slugs. Omit for every page (bubble only).' },
+        position: { type: 'string', enum: ['right', 'left'], description: 'Bubble corner. Default right.' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return withPreview(ops.siteId, await opAddChatbot(ops, args as { style?: string; pages?: string[]; position?: string }));
+    },
+  },
+  {
+    name: 'configure_chatbot',
+    title: 'Set up the AI chatbot',
+    description: 'Give the chatbot custom context and a personality. It already reads every public page, the business details, services, products, memberships and blog posts, so add knowledge only for what the site does not say (policies, service area, how quotes work, answers to unanswered_questions). Changes apply to the live chatbot right away, without publishing. Only write facts the owner or their material gave you. Values the owner set are skipped unless force: true (only if the human asked).',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        enabled: { type: 'boolean', description: 'false takes the chatbot off the live site.' },
+        name: str(`The assistant's name (max ${CHAT_LIMITS.name}). Default "<Site> assistant".`),
+        welcome: str(`First message visitors see (max ${CHAT_LIMITS.welcome}).`),
+        suggestions: { type: 'array', items: { type: 'string' }, description: `Up to ${CHAT_LIMITS.suggestions} starter questions shown as buttons. Replaces the list.` },
+        instructions: str(`How it should behave: tone, what to promote, when to send people to the phone or booking page, what to avoid (max ${CHAT_LIMITS.instructions}). Never shown to visitors. Put facts in knowledge.`),
+        knowledge: {
+          type: 'array',
+          description: `Facts to add, one topic per entry (${CHAT_LIMITS.knowledgeEntries} entries, ${CHAT_LIMITS.knowledgeTotal / 1000}K characters in all). An entry with an existing id or title is updated.`,
+          items: { type: 'object', properties: { id: str('Existing entry to change.'), title: str('Topic, e.g. "Refund policy".'), content: str(`Plain text (max ${CHAT_LIMITS.knowledgeContent}).`) } },
+        },
+        remove_knowledge: { type: 'array', items: { type: 'string' }, description: 'Ids of entries to delete.' },
+        force: { type: 'boolean', description: 'Also change what the owner set themselves. Only when the human asked for it.' },
+      },
+      required: ['site_id'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opConfigureChatbot(ops, args as ChatbotInput, { force: !!args.force });
+    },
+  },
+  {
+    name: 'ask_chatbot',
+    title: 'Try the AI chatbot',
+    description: 'Ask the chatbot a question as a visitor would and get its real answer, to check what it knows and how it sounds. answered: false means the site does not cover the question: add it with configure_chatbot. Limit 100 test questions a day per site.',
+    scope: 'sites:write',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...siteIdProp,
+        question: { type: 'string' },
+        conversation_id: str('From an earlier answer, to ask a follow-up.'),
+        source: { type: 'string', enum: ['draft', 'live'], description: 'Answer from the draft or the live site. Default: live if published.' },
+      },
+      required: ['site_id', 'question'],
+    },
+    run: async (args, ctx) => {
+      const { ops } = await siteContext(args, ctx);
+      return opAskChatbot(ops, args as { question: string; conversation_id?: string; source?: string });
     },
   },
   {
@@ -821,21 +1160,27 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-export function toolList(auth: TokenIdentity) {
-  return TOOLS.filter((t) => !t.staffOnly || auth.isStaff).map((t) => ({
+const ALL_TOOLS: ToolDef[] = [...TOOLS, ...STATIC_TOOLS];
+
+export async function toolList({ db, auth }: ToolContext) {
+  const staticHosting = await staticHostingEnabled(db, auth.userId);
+  return ALL_TOOLS.filter((t) => (!t.staffOnly || auth.isStaff) && (!t.feature || staticHosting)).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
     inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: ['delete_page', 'delete_section', 'restore_version', 'publish'].includes(t.name) },
+    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive || ['delete_page', 'delete_section', 'restore_version', 'publish'].includes(t.name) },
   }));
 }
 
 export async function callTool(name: string, args: Json, ctx: ToolContext): Promise<{ result?: unknown; error?: string; details?: unknown }> {
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool || (tool.staffOnly && !ctx.auth.isStaff)) return { error: `Unknown tool "${name}"` };
   if (!ctx.auth.scopes.includes(tool.scope)) return { error: `This token lacks the ${tool.scope} scope` };
   try {
+    if (tool.feature && !(await staticHostingEnabled(ctx.db, ctx.auth.userId))) {
+      return { error: 'Static hosting is not turned on for this account. Keystone turns it on per account.' };
+    }
     return { result: await tool.run(args || {}, ctx) };
   } catch (e) {
     if (e instanceof OpError) return { error: e.message, details: e.details };

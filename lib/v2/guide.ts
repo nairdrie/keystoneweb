@@ -5,7 +5,7 @@
  */
 import { GLOBAL_BINDINGS, SCRIPT_HOST_ALLOWLIST, BUDGETS } from './policy';
 
-export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'forms', 'scripts', 'quality', 'workflow', 'example'] as const;
+export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'membership', 'chatbot', 'forms', 'scripts', 'quality', 'workflow', 'example', 'static'] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
 const overview = `# Building a Keystone site
@@ -28,7 +28,7 @@ visitor can read or see is editable by the owner (see "sections").
 it visible and legible. Never hide, cover, shrink or remove it, from CSS or JS. If the footer has no slot, Keystone
 adds a plain line below it; if it is hidden, Keystone puts a plain one back.
 
-Call get_guide with topic = sections | theme | content | business | forms | scripts | quality | workflow | example.`;
+Call get_guide with topic = sections | theme | content | business | membership | chatbot | forms | scripts | quality | workflow | example.`;
 
 const sections = `# Sections (annotated HTML)
 
@@ -110,7 +110,9 @@ const content = `# Content
 - Fields the owner already edited are skipped (status "skipped_owner_edit"). Only pass force: true if the human asked for it.
 - Write real, specific copy for the business (from research_business / the brief). Never lorem ipsum, never "Service 1".
 - Images: use import_media for every image (stock or the business's own photos) — hotlinked images are flagged.
-  search_stock_media finds photos.
+  search_stock_media finds photos. Images the owner has but that aren't online (attached in your chat, on their
+  phone): tools can't receive attachments, so call create_upload_link, give the owner the link, then list_media.
+  list_media also shows photos the owner already uploaded in the editor.
 - Concurrency: the owner may be editing while you work. get_site returns versions (theme.version, sections[].version,
   pages[].layoutVersion) and get_content returns each field's rev. Pass them back as expected_version / expected_rev
   and the write is rejected (status "conflict" / error reason "stale") if someone changed it since — re-read and retry.
@@ -212,7 +214,28 @@ Seed reviews from research_business (real Google review snippets, quoted accurat
 get_business_data shows what exists. upsert_services / upsert_products / upsert_posts add records (import images
 first). Moving a business off an old site? Import its articles with upsert_posts, keeping their original
 published_at dates, and link to /blog/<slug> — not to the old site's URLs, which stop working once the domain moves.
-The owner manages payments, hours, shipping and taxes in Admin; tell them what's left to configure.`;
+The owner manages payments, hours, shipping and taxes in Admin; tell them what's left to configure.
+
+## Setting up a store, start to finish
+1. **Ask how they'll fulfill orders before creating any product**: do they pack and ship themselves, does a vendor
+   ship (vendors are set up in Admin → Ecommerce), or should **Printful** print and ship on demand (t-shirts, mugs,
+   posters…)? A mix is fine; ask per product line.
+2. **Printful**: the owner connects their Printful store first (Admin → Ecommerce → Fulfillment; get_store_readiness
+   gives the link). Then list_printful_products shows their Printful products (choices, prices, mockups), and
+   upsert_products with \`fulfillment: { provider: "printful", printful_product_id }\` creates each Keystone product
+   from it: Keystone reads the sizes, colours, retail prices and mockup images from Printful itself and links every
+   variant, so leave price_cents, variants, options and images out (add a description, category, featured). Pass
+   \`id\` too to link a product that already exists. Prices are set in Printful; link again to refresh. Paid orders
+   then go to Printful automatically (as drafts unless the owner turns on auto-confirm), and Printful's tracking is
+   emailed to the customer. Printful designs are made in Printful, not here.
+3. **Products they ship themselves (or a vendor ships)**: upsert_products with \`variants\` for same-price choices
+   (\`[{ "name": "Colour", "options": ["Black", "Sand"] }]\`) and \`options\` for choices that change the price
+   (\`[{ "name": "Size", "values": [{ "label": "M", "priceModifierCents": 0 }, { "label": "2XL", "priceModifierCents": 300 }] }]\`,
+   price_cents = the cheapest). \`fulfillment: { provider: "vendor", vendor_id }\` assigns a vendor.
+4. **Design the store** (products collection, product links, cart) as above.
+5. **Finish with get_store_readiness** and tell the owner, in plain words with each link, what is left: connecting
+   payments (Stripe identity and bank checks are always theirs — never try to do them), shipping zones and rates,
+   sales tax, and any fulfillment problems it lists.`;
 
 const forms = `# Forms
 
@@ -225,7 +248,8 @@ bind them (data-ks) like any other copy. Forms are inert in previews.`;
 const scripts = `# Scripts
 
 Section JS is an ES module: \`export default (root, ks) => { … }\` where \`root\` is the section's wrapper
-(use \`root.querySelector\`; the wrapper is display:contents) and \`ks\` is \`{ mode, siteId, pageId, track(event, data) }\`.
+(use \`root.querySelector\`; the wrapper is display:contents) and \`ks\` is \`{ mode, siteId, pageId, track(event, data) }\`,
+plus \`ks.chat\` on pages with the AI chatbot (topic "chatbot").
 Return a cleanup function if you add global listeners.
 
 - Import libraries only by full URL from: ${SCRIPT_HOST_ALLOWLIST.join(', ')} (e.g. \`import { gsap } from "https://cdn.jsdelivr.net/npm/gsap@3/+esm"\`).
@@ -255,6 +279,7 @@ const workflow = `# Workflow
 1. get_site (or create_site for a new business). For a real business, research_business gives verified details,
    reviews, photos and brand colours.
 2. update_business_profile (name, phone, email, address, hours, logo) — these feed @business.* bindings and SEO.
+   set_favicon: the business's existing icon (url), or design a simple square SVG mark in the brand colours.
 3. set_theme (tokens, fonts, global CSS).
 4. put_section for header and footer (with the \`<p data-ks-attribution></p>\` "Powered by Keystone" slot) → set_layout.
 5. put_section for each home page section → put_page("home", sections + content).
@@ -262,9 +287,142 @@ const workflow = `# Workflow
    (sideways scrolling, invisible text, broken images, JS errors). Repeat per page (about, services, contact…).
    Products, services or a blog/news section? Use live data (topic "business") so the owner can keep them up to date
    in Admin — never hard-code a list of articles or products as static content.
+   Selling products? Ask how orders will be fulfilled before creating any (topic "business", "Setting up a store"),
+   and end with get_store_readiness so the owner knows what is left.
+   Wants a chatbot, an assistant or instant answers? add_chatbot takes one call; topic "chatbot" for your own design.
 7. validate → fix errors.
 8. publish (if your token has sites:publish and the owner has a plan) or request_approval to send the owner the preview.
 Every write returns issues and a preview link — read them before the next step.`;
+
+const membership = `# Membership (accounts, sign-in, members-only pages)
+
+Keystone runs member accounts for the site: sign-up (free or paid packages through the owner's Stripe),
+email verification, sign-in, password reset, the member's account page and renewals. You design everything
+around it; the owner manages members, packages, emails and payments in Admin → Users.
+**Never link to another site's /signin or /signup** (e.g. the business's old Keystone site): members belong
+to one site, and this site has its own.
+
+## Hosted pages — in your header and footer, coloured with your \`platform\` tokens
+- \`/signin\` (\`/signin?returnTo=/members\` comes back to a page), \`/signup\` (\`/signup?package=<id>\` preselects a
+  package), \`/member\` (account: profile, password, subscription, sign out), \`/forgot-password\`.
+- Actions: \`data-ks-action="signin"\` (returns to the current page), \`"signup"\` (+ optional \`data-ks-package="<id>"\`),
+  \`"account"\`, \`"signout"\`. Plain links to the paths work too.
+
+## Signed-in state in your markup (header buttons, greetings)
+\`\`\`html
+<div class="member-actions">
+  <a class="btn" data-ks-show="guests" data-ks="joinCta" href="/signup">Become a member</a>
+  <a data-ks-show="guests" data-ks-action="signin" data-ks="signinLink" href="/signin">Sign in</a>
+  <a data-ks-show="members" data-ks-action="account" href="/member">
+    <span data-ks="hello">Hi,</span> <span data-ks-member-field="first_name">member</span>
+  </a>
+  <button data-ks-show="members" data-ks-action="signout" data-ks="signoutLabel">Sign out</button>
+</div>
+\`\`\`
+- \`data-ks-show="members"\` shows only while signed in; \`data-ks-show="guests"\` only while signed out (and without JS).
+- \`data-ks-member-field="name|first_name|email|package"\` is replaced with the member's value (keep sample text in it).
+- \`<html data-ks-member="in|out">\` is set for your CSS; agent JS gets \`ks.member.signedIn()\`, \`ks.member.get()\` and the
+  \`ks:member\` event. This is cosmetic: use it for chrome, never for members-only content.
+
+## Members-only pages and sections — enforced on the server
+- \`put_page { slug: "members", access: { members: true } }\` — any active member with a package. Limit to packages with
+  \`access: { members: true, packages: ["<id>", …] }\` (ids from get_membership). \`access: null\` makes it public.
+- On a members-only page, sections are for members by default. Set \`audience\` per section in put_page:
+  \`"everyone"\` (e.g. the page hero), \`"members"\`, or \`"guests"\` (people without access: signed out, unverified,
+  without a package yet, lapsed, or the wrong package — e.g. your designed sign-in/join panel). Without a "guests" section Keystone shows a
+  plain sign-in panel. Visitors without access never receive the members' sections.
+- \`audience\` works on public pages too (a "Welcome back" band for members, a join pitch for guests).
+- Members-only pages are left out of the sitemap and search (noindex) and aren't cached publicly. Drafts show every
+  section; preview as either with \`?ks_view=member\` / \`?ks_view=guest\` on the preview link.
+- Don't put the home page, header or footer behind membership. Put members-only pages in the nav only if guests
+  should see them (they'll get the sign-in panel), or show the link with \`data-ks-show="members"\`.
+
+## Setting it up
+get_membership shows packages, the sign-up form, whether Stripe is connected and member counts (never personal data).
+configure_membership sets the sign-up form (stages of fields: \`name\`, \`country\`, \`province\` are built in; anything else is
+saved on the member) and email verification. upsert_membership_packages creates packages (paid ones need the owner's
+Stripe; tell the owner if it isn't connected). Show packages in your design as owner-editable content and link each to
+its \`signup_url\`. You can't move members from another site; if the business has members on an old Keystone site,
+tell the owner so they can ask Keystone to bring them over.`;
+
+const chatbot = `# AI chatbot
+
+Any page can have an AI assistant that answers visitors from the site itself. Keystone runs the AI, the
+conversation, limits and history; it works the moment the markup is on a published page. You decide how it looks,
+from an empty tag to something nobody has seen before. The owner manages it in Admin → Chat.
+
+## What it knows (automatic)
+Business details and hours, the full text of every public page, services with prices, booking hours, products with
+options, shipping, memberships and blog posts. It follows the site as it changes. Members-only content, drafts and
+exact stock counts are never shared. get_chatbot lists all of it.
+
+## Custom context: configure_chatbot
+- \`knowledge\`: facts the site doesn't say, one topic per entry: { title: "Service area", content: "…" }. Good entries:
+  policies, how quotes work, parking, turnaround times, answers to get_chatbot's unanswered_questions. Only write what
+  the owner or their material told you; never invent. Don't repeat the pages.
+- \`instructions\`: tone and behaviour ("Warm and a little cheeky. For emergencies, give the phone number first.").
+- \`name\`, \`welcome\`, \`suggestions\` (starter questions): written for this business, not generic.
+Then ask_chatbot a few questions a real customer would ask, including hard ones, and fill the gaps.
+
+## 1. Ready-made (add_chatbot, or write the tag yourself)
+- \`<div data-ks-chat></div>\` — a floating bubble and panel in the brand colour. Put it once in the footer for every page,
+  or in one page's section. Pages with a chat of their own (inline or your design) don't get the bubble. \`data-ks-chat-position="left"\` moves it to the other corner.
+- \`<div data-ks-chat="inline"></div>\` — an always-open panel in the page.
+- Restyle with CSS on \`[data-ks-chat]\`: \`--ks-chat-accent\`, \`--ks-chat-on-accent\`, \`--ks-chat-bg\`, \`--ks-chat-text\`,
+  \`--ks-chat-radius\`, \`--ks-chat-font\`, \`--ks-chat-offset\`, \`--ks-chat-height\` (inline), and
+  \`[data-ks-chat]::part(bubble|panel|header|log|message|assistant|user|suggestions|suggestion|form|input|send|note)\`.
+
+## 2. Your own design (no JS needed)
+Write any markup inside \`data-ks-chat\`; Keystone fills the parts it finds. A terminal, a handwritten letter, a
+full-screen concierge, a chat inside the hero: go as far as the brand allows.
+\`\`\`html
+<div class="desk" data-ks-chat>
+  <button class="desk__bell" type="button" data-ks-chat-toggle data-ks="bell">Ring for help</button>
+  <div class="desk__card" data-ks-chat-panel hidden>
+    <h2 data-ks="@chat.name">Assistant</h2>
+    <button type="button" data-ks-chat-close aria-label="Close">×</button>
+    <div class="desk__log" data-ks-chat-log>
+      <div class="note note--them" data-ks-chat-message="assistant"><div data-ks-chat-text>Hello! How can I help?</div></div>
+      <div class="note note--you" data-ks-chat-message="user"><div data-ks-chat-text>Do you do weekends?</div></div>
+      <div class="dots" data-ks-chat-typing hidden><i></i><i></i><i></i></div>
+    </div>
+    <div data-ks-chat-suggestions><button type="button" data-ks-chat-suggestion>When are you open?</button></div>
+    <form data-ks-chat-form>
+      <input name="message" placeholder="Ask anything" aria-label="Your question">
+      <button data-ks="send">Send</button>
+    </form>
+  </div>
+</div>
+\`\`\`
+- Needed: \`form[data-ks-chat-form]\` with \`[name=message]\`, and \`data-ks-chat-log\` with one \`data-ks-chat-message="assistant"\`
+  and one \`="user"\` sample. The samples are the templates for real messages; words go in \`data-ks-chat-text\` (use a
+  \`<div>\`: answers can have lists, links and bold, so style \`a\`, \`ul\`, \`strong\` in it). The welcome message is added for you.
+- Optional: \`-toggle\` + \`-panel\` (opens and closes; leave both out for an always-open chat), \`-close\`, \`-reset\`, \`-typing\`,
+  \`-suggestions\` (one sample button becomes the starter questions).
+- Sample messages and suggestions don't need \`data-ks\`; every other word does, as usual.
+- To animate opening, leave \`hidden\` off the panel and style from the state on the \`data-ks-chat\` element:
+  \`[data-ks-chat-visible="true|false"]\`, \`[data-ks-chat-state="idle|thinking|answering|error"]\`, \`[data-ks-chat-started]\`
+  (the visitor has written). A closed panel can't be clicked or focused, but you must hide it.
+- A \`position: fixed\` design must not sit inside an element with transform, filter or a low z-index.
+
+## 3. Anything else: ks.chat in your JS
+\`<div data-ks-chat="headless">…</div>\` has no required parts, or skip the markup altogether. Section and global JS get:
+- \`await ks.chat.send(text, { onText(soFar) {} })\` → \`{ role, text }\` — onText runs as the answer streams in.
+- \`ks.chat.messages()\`, \`state()\`, \`isOpen()\`, \`open()\`, \`close()\`, \`toggle()\`, \`reset()\`, \`name\`, \`welcome\`, \`suggestions\`, \`enabled\`.
+- \`ks.chat.render(element, text)\` puts an answer in an element with its links and lists. Never use innerHTML for messages.
+- \`ks.chat.on("message" | "text" | "answer" | "state" | "open" | "close" | "reset", fn)\` → unsubscribe function.
+Use it for characters that react, voice, WebGL, search bars that answer. If \`!ks.chat.enabled\` (the owner turned it off),
+hide your UI. Text typed by JS isn't editable by the owner, so keep labels in the markup.
+
+## Anywhere on the page
+\`data-ks-chat-open\` on any button opens the chat. \`data-ks-chat-suggestion="Do you offer financing?"\` opens it and asks
+that (without a value, it asks the button's own text): put these next to prices, services, or a tricky FAQ.
+
+## Rules
+- Visitors must be able to tell it's an AI: keep "AI" or "assistant" in the name or a small note near the form.
+- One conversation is shared by every chat on the site and follows the visitor between pages.
+- Previews show a sample answer; use ask_chatbot for real ones.
+- Links in answers go to real pages, so good pages make a good chatbot.`;
 
 const example = `# Example section
 
@@ -296,7 +454,41 @@ export default (root) => {
 </script>
 \`\`\``;
 
-const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, forms, scripts, quality, workflow, example };
+const staticSites = `# Static sites: host a ready-made folder
+
+For small web apps that are already built: an index.html plus JS, CSS, images and data, served byte for byte at
+\`<address>.kswd.ca\`. Nothing is added to the pages, and the owner has no editor for them. For a business website use
+create_site instead. The tools only appear if Keystone turned static hosting on for the account.
+
+## Steps
+1. \`create_static_site\` { name, address, unlisted }. The address can't be changed later.
+2. \`create_static_upload\` → give \`upload_url\` to the owner to drop the zip on, or run \`upload_command\` where the zip is.
+3. \`get_static_site\` until the version is "draft". If it is "failed", the error names the file and why; fix it and use the
+   same link again. \`list_static_files\` has every SHA-256 if you want to compare with the originals.
+4. \`preview_static_version\` → a private link. Open it and check the browser console.
+5. \`publish_static_version\`. To update, start again at step 2; to roll back, publish an earlier version_id.
+6. \`delete_static_versions\` removes old versions for good. \`unpublish_static_site\` takes the site offline.
+Ask the owner before you publish, unpublish or delete.
+
+## The zip
+- Zip the folder that has index.html in it. One folder around everything is fine.
+- Up to 2,000 files, 25 MB per file, 250 MB in total. No links, and no zip password (files you encrypted yourself are fine).
+- Not possible: a folder called \`_next\` or \`_vercel\` at the top (rename it in the build settings).
+
+## How it is served
+- Every file is at the path it had in the folder; \`/\` is index.html. Paths are case-sensitive. Folders have no index and no
+  listing, so link to \`about/index.html\`, not \`about/\`. A missing file is a real 404: apps with their own routes need
+  addresses like \`/#/page\`.
+- The site may run any script, inline code, Web Crypto and \`blob:\` URLs, and fetch its own files and other sites.
+- No service workers, no server code, and no Keystone features (forms, /api, booking, analytics).
+- Publishing switches every file at once. Browsers check for changes each time, so nobody needs a hard refresh.
+- Each site has a monthly traffic limit (see get_static_site). At the limit it pauses until next month.
+
+## Privacy
+\`unlisted: true\` tells search engines not to index the site. It is not a password: anyone with the address can download
+every file. Private files must be encrypted before upload.`;
+
+const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, membership, chatbot, forms, scripts, quality, workflow, example, static: staticSites };
 
 export function getGuide(topic?: string): string {
   if (topic === 'all') return GUIDE_TOPICS.map((t) => TOPICS[t]).join('\n\n---\n\n');

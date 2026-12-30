@@ -1,7 +1,8 @@
 /** What the mail API returns, and small helpers shared by the mail screens. */
+import type { BulkAction, ThreadFolder } from '@/lib/ops/mail/threads';
 import type { ComposeMode, DraftAttachment, MailAddress, MailIdentity } from '@/lib/ops/mail/types';
 
-export type Folder = 'inbox' | 'sent' | 'drafts' | 'archive' | 'trash';
+export type Folder = ThreadFolder | 'sent' | 'drafts';
 export type MailboxChoice = 'all' | 'mine' | 'team';
 
 export interface ListItem {
@@ -84,7 +85,13 @@ export interface ComposeStart {
   original?: Message | null;
 }
 
-export type { ComposeMode, DraftAttachment, MailAddress, MailIdentity };
+export interface SpamFilter {
+  id: string;
+  query: string;
+  team: boolean;
+}
+
+export type { BulkAction, ComposeMode, DraftAttachment, MailAddress, MailIdentity };
 
 /** Call the mail API. Errors come back as text ready to show. */
 export async function mailApi<T>(
@@ -108,6 +115,10 @@ export async function mailApi<T>(
     return { data: null, error: (json as { error?: string } | null)?.error ?? fallback, offline: false };
   }
   return { data: json as T, error: null };
+}
+
+export function conversations(count: number): string {
+  return `${count} conversation${count === 1 ? '' : 's'}`;
 }
 
 export function shortDate(iso: string): string {

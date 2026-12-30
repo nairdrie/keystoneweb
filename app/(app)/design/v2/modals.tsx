@@ -5,8 +5,17 @@ import { Check, Copy, ExternalLink, History, ImageIcon, Link2, List, Loader2, Me
 import ArchieAIIcon from '@/app/components/ArchieAIIcon';
 import { editorOp, type InstanceContent, type PageInfo } from './api';
 import { ContentForm, type PanelActions } from './panels';
+import { Sheet, usePhoneUi } from './mobile-ui';
+import { shrinkImage } from './shrink-image';
 
-export function Modal({ title, icon, onClose, children, wide }: { title: string; icon?: React.ReactNode; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+/** A centred dialog; on phones, a bottom sheet (nearly full height with `tall`). */
+export function Modal(props: { title: string; icon?: React.ReactNode; onClose: () => void; children: React.ReactNode; wide?: boolean; tall?: boolean }) {
+  const { phone } = usePhoneUi();
+  if (phone) return <Sheet title={props.title} icon={props.icon} onClose={props.onClose} size={props.tall ? 'full' : 'auto'}>{props.children}</Sheet>;
+  return <Dialog {...props} />;
+}
+
+function Dialog({ title, icon, onClose, children, wide }: { title: string; icon?: React.ReactNode; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -37,6 +46,10 @@ export function MediaModal({
   current,
   aspect,
   withAlt,
+  title = 'Choose an image',
+  square = false,
+  uploadHint,
+  note,
   onClose,
   onChoose,
 }: {
@@ -44,9 +57,15 @@ export function MediaModal({
   current?: { src?: string; alt?: string };
   aspect?: string;
   withAlt: boolean;
+  title?: string;
+  /** Square preview that shows the whole image (icons). */
+  square?: boolean;
+  uploadHint?: string;
+  note?: string;
   onClose: () => void;
   onChoose: (value: { src: string; alt?: string }) => Promise<void> | void;
 }) {
+  const { phone } = usePhoneUi();
   const [tab, setTab] = useState<'upload' | 'library' | 'stock'>('upload');
   const [src, setSrc] = useState(current?.src || '');
   const [alt, setAlt] = useState(current?.alt || '');
@@ -83,6 +102,21 @@ export function MediaModal({
     }
   };
 
+  const uploadFile = async (file: File) => {
+    setBusy(true);
+    setError('');
+    const form = new FormData();
+    try {
+      // Phone photos are often over what one request may carry.
+      form.set('file', file.size > 3.5 * 1024 * 1024 ? await shrinkImage(file) : file);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      return;
+    }
+    await upload(form);
+  };
+
   const search = async () => {
     if (!query.trim()) return;
     setBusy(true);
@@ -114,7 +148,7 @@ export function MediaModal({
   };
 
   return (
-    <Modal title="Choose an image" icon={<ImageIcon className="h-4 w-4 text-slate-500" />} onClose={onClose} wide>
+    <Modal title={title} icon={<ImageIcon className="h-4 w-4 text-slate-500" />} onClose={onClose} wide>
       <div className="mb-4 flex gap-1 rounded-lg bg-slate-100 p-1 text-sm font-medium">
         {(['upload', 'library', 'stock'] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`flex-1 rounded-md px-3 py-1.5 ${tab === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
@@ -128,8 +162,8 @@ export function MediaModal({
           onClick={() => fileRef.current?.click()}
           className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 py-10 text-sm text-slate-500 hover:border-blue-400 hover:text-blue-600"
         >
-          <Upload className="h-6 w-6" />
-          Click to upload a photo (JPG, PNG, WebP — up to 10MB)
+          {busy ? <Loader2 className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
+          {uploadHint || (phone ? 'Take a photo or choose one' : 'Click to upload a photo (JPG, PNG, WebP — up to 10MB)')}
           <input
             ref={fileRef}
             type="file"
@@ -138,9 +172,7 @@ export function MediaModal({
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (!file) return;
-              const form = new FormData();
-              form.set('file', file);
-              void upload(form);
+              void uploadFile(file);
             }}
           />
         </button>
@@ -179,10 +211,10 @@ export function MediaModal({
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
       <div className="mt-5 flex items-start gap-4 border-t border-slate-100 pt-4">
-        <div className="h-20 w-28 shrink-0 overflow-hidden rounded-lg bg-slate-100" style={aspect ? { aspectRatio: aspect.replace('/', ' / '), height: 'auto' } : undefined}>
+        <div className={`${square ? 'h-20 w-20 p-2' : 'h-20 w-28'} shrink-0 overflow-hidden rounded-lg bg-slate-100`} style={aspect && !square ? { aspectRatio: aspect.replace('/', ' / '), height: 'auto' } : undefined}>
           {src && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={src} alt="" className="h-full w-full object-cover" />
+            <img src={src} alt="" className={`h-full w-full ${square ? 'object-contain' : 'object-cover'}`} />
           )}
         </div>
         <div className="flex-1 space-y-2">
@@ -193,6 +225,7 @@ export function MediaModal({
             </label>
           )}
           {aspect && <p className="text-xs text-slate-400">This spot is designed for a {aspect} image; it will be cropped to fit.</p>}
+          {note && <p className="text-xs text-slate-400">{note}</p>}
         </div>
       </div>
 
@@ -256,7 +289,7 @@ export function LinkModal({
           {pages.map((p) => <option key={p.id} value={p.slug}>{p.navLabel || p.title}</option>)}
         </select>
       ) : (
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… or tel:… or mailto:…" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… or tel:… or mailto:…" inputMode="url" autoCapitalize="none" autoCorrect="off" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
       )}
       <label className="mt-3 flex items-center gap-2 text-sm text-slate-600">
         <input type="checkbox" checked={newTab} onChange={(e) => setNewTab(e.target.checked)} /> Open in a new tab
@@ -382,11 +415,11 @@ export function AddSectionModal({
 
 // ── All content of one section (for things you can't click on the page) ────
 
-export function SectionContentModal({ name, content, actions, onClose }: { name: string; content: InstanceContent; actions: PanelActions; onClose: () => void }) {
+export function SectionContentModal({ name, content, actions, openItem, onClose }: { name: string; content: InstanceContent; actions: PanelActions; openItem?: { path: string; index: number }; onClose: () => void }) {
   return (
-    <Modal title={name} icon={<List className="h-4 w-4 text-slate-500" />} onClose={onClose}>
+    <Modal title={name} icon={<List className="h-4 w-4 text-slate-500" />} onClose={onClose} tall>
       <p className="mb-4 text-xs text-slate-500">Everything you can change in this section, including things that only show on phones, in menus or in slideshows. Changes save as you go.</p>
-      <ContentForm content={content} actions={actions} />
+      <ContentForm content={content} actions={actions} openItem={openItem} />
     </Modal>
   );
 }

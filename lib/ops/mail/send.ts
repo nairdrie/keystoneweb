@@ -181,7 +181,8 @@ export async function sendOpsMail(db: AdminDb, input: SendMailInput): Promise<Se
   if (root) {
     await refreshThread(db, rootId, {
       is_read: true,
-      ...(root.status === 'open' && mode !== 'forward' ? { status: 'in_progress' } : {}),
+      // Writing back to spam means it wasn't: the answer has to reach the inbox.
+      ...(['open', 'spam'].includes(root.status) && mode !== 'forward' ? { status: 'in_progress' } : {}),
     });
   }
 

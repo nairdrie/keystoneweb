@@ -16,6 +16,11 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   oauth_clients: ['client_id'],
   oauth_codes: ['code_hash'],
   oauth_refresh_tokens: ['token_hash'],
+  printful_connections: ['site_id'],
+  printful_product_links: ['product_id'],
+  v2_chatbots: ['site_id'],
+  static_hosting_accounts: ['user_id'],
+  static_files: ['version_id', 'path'],
 };
 
 const DEFAULTS: Record<string, () => Row> = {
@@ -27,6 +32,13 @@ const DEFAULTS: Record<string, () => Row> = {
   v2_content: () => ({ locale: 'default', owner_edited: false, rev: 1 }),
   products: () => ({ is_archived: false, is_active: true, status: 'draft', sort_order: 0, currency: 'CAD', images: [] }),
   booking_services: () => ({ is_archived: false, is_active: true, status: 'draft', sort_order: 0, currency: 'CAD' }),
+  v2_chatbots: () => ({ enabled: true, name: null, welcome: null, suggestions: [], instructions: null, owner_edited: [] }),
+  v2_chatbot_messages: () => ({ channel: 'site', unanswered: false, resolved_at: null, page_path: null }),
+  static_sites: () => ({ is_published: false, live_version_id: null, unlisted: false, usage_month: null, usage_bytes: 0 }),
+  static_versions: () => ({
+    status: 'uploading', label: null, error: null, notes: [], upload: null, processing_started_at: null, file_count: null, total_bytes: null,
+    preview_key: null, preview_expires_at: null, created_by: null, published_at: null,
+  }),
   oauth_codes: () => ({ used_at: null, resource: null }),
   oauth_refresh_tokens: () => ({ revoked_at: null }),
   blog_posts: () => ({ is_published: false, is_featured: false, is_archived: false, tags: [], published_at: null, excerpt: null, content: null, cover_image: null, author: null, sort_order: 0 }),
@@ -37,12 +49,24 @@ const DEFAULTS: Record<string, () => Row> = {
     references_header: null, resend_email_id: null, status: 'open', priority: 'normal', notes: null, is_read: false, message_count: 1, last_snippet: null,
     last_message_at: new Date().toISOString(), last_inbound_at: new Date().toISOString(), trashed_at: null,
   }),
+  ops_mail_filters: () => ({ mailbox_user_id: null, created_by: null }),
   ops_email_drafts: () => ({ mode: 'new', parent_id: null, to_text: '', cc_text: '', bcc_text: '', subject: '', body_html: '', attachments: [] }),
 };
 
+/** NOT NULL columns without a default, as Postgres enforces them. */
+const REQUIRED: Record<string, string[]> = {
+  products: ['site_id', 'name', 'slug'],
+};
+
 const UNIQUE: Record<string, string[][]> = {
+  products: [['site_id', 'slug']],
   v2_sections: [['site_id', 'key']],
   api_tokens: [['token_hash']],
+  static_sites: [['address']],
+  static_versions: [['site_id', 'number']],
+  ops_mail_filters: [['mailbox_user_id', 'query']],
+  printful_orders: [['order_id']],
+  printful_product_links: [['site_id', 'sync_product_id']],
 };
 
 export class FakeSupabase {
@@ -120,6 +144,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string; co
   in(col: string, values: unknown[]) { this.filters.push((r) => values.includes(r[col])); return this; }
   is(col: string, value: unknown) { this.filters.push((r) => (r[col] ?? null) === value); return this; }
   gt(col: string, value: unknown) { this.filters.push((r) => String(r[col] ?? '') > String(value)); return this; }
+  lt(col: string, value: unknown) { this.filters.push((r) => String(r[col] ?? '') < String(value)); return this; }
   ilike(col: string, pattern: string) {
     const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.')}$`, 'i');
     this.filters.push((r) => re.test(String(r[col] ?? '')));
@@ -181,6 +206,8 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string; co
           if (!PRIMARY_KEYS[this.name] && row.id === undefined) row.id = randomUUID();
           const pk = PRIMARY_KEYS[this.name] || ['id'];
           if (table.some((r) => this.keyOf(r, pk) === this.keyOf(row, pk))) return { data: null, error: { message: 'duplicate key value violates primary key', code: '23505' } };
+          const missing = (REQUIRED[this.name] || []).find((c) => row[c] === undefined || row[c] === null);
+          if (missing) return { data: null, error: { message: `null value in column "${missing}" of relation "${this.name}" violates not-null constraint`, code: '23502' } };
           const uniqueErr = this.checkUnique(table, row);
           if (uniqueErr) return { data: null, error: uniqueErr };
           table.push(row);

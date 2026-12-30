@@ -18,10 +18,12 @@ async function main() {
   const ops = await import('../lib/v2/ops');
   const { loadDraftBundle, loadRelease, loadSiteRow } = await import('../lib/v2/store');
   const { renderPage, findPageByPath } = await import('../lib/v2/render');
-  const { verifyDraftToken } = await import('../lib/v2/preview-token');
+  const { verifyDraftToken, inspectDraftToken, createDraftToken } = await import('../lib/v2/preview-token');
+  const { draftLinkExtendedUntil, extendDraftLink } = await import('../lib/v2/draft-link-extensions');
   const { duplicateSite } = await import('../lib/sites/duplicate');
   const { fetchCollections, collectionsIn, pageSectionHtmls } = await import('../lib/v2/collections');
   const { PUBLISHED_ROOT } = await import('../lib/env/domain');
+  const { getV2PublishStatus } = await import('../lib/v2/publish');
 
   const db = new FakeSupabase();
   const OWNER = '11111111-1111-1111-1111-111111111111';
@@ -368,6 +370,15 @@ async function main() {
     ] });
     const productId = products.products[0].id;
     assert.deepEqual(db.table('products').find((p) => p.id === productId)?.images, ['https://cdn.example.com/vent.jpg']);
+    assert.equal(db.table('products').find((p) => p.id === productId)?.slug, 'ridge-vent', 'products.slug is NOT NULL: generated from the name');
+    const more = await ok(tokens['owner-agent'], 'upsert_products', { site_id: siteId, products: [
+      { name: 'Ridge Vent', price_cents: 5900 },
+      { name: 'Logo Tee', price_cents: 2500, slug: 'Logo Tee (Black)' },
+    ] });
+    assert.deepEqual(more.products.map((p: { slug: string }) => p.slug), ['ridge-vent-2', 'logo-tee-black'], 'slugs are unique per site; a passed slug is used');
+    const renamed = await ok(tokens['owner-agent'], 'upsert_products', { site_id: siteId, products: [{ id: more.products[1].id, name: 'Logo Tee', price_cents: 2500, slug: 'ridge-vent' }] });
+    assert.equal(renamed.products[0].slug, 'ridge-vent-3');
+    for (const p of more.products) db.tables.products = db.table('products').filter((r) => r.id !== p.id);
     const data = await ok(tokens['owner-agent'], 'get_business_data', { site_id: siteId });
     assert.equal(data.services.length, 2);
     assert.ok(data.bindableFields.products.price);
@@ -403,7 +414,12 @@ async function main() {
     const site = await loadSiteRow(db as never, siteId);
     assert.equal(site?.is_published, true);
     assert.equal(site?.v2_release_id, releaseId);
-    await ok(tokens['owner-agent'], 'set_content', { site_id: siteId, changes: [{ instance: 'home-services', path: 'heading', value: 'Draft-only heading' }] });
+    // The editor's Publish button: nothing to publish right after publishing
+    // (the release was frozen before the domain was set; that mustn't count)…
+    assert.equal((await getV2PublishStatus(db as never, siteId)).hasUnpublishedChanges, false);
+    await ok(tokens['owner-agent'], 'set_content', { site_id: siteId, changes: [{ instance: 'home-services', path: 'heading', value: 'Draft-only heading' }], force: true });
+    // …and an agent edit over MCP makes it publishable again.
+    assert.equal((await getV2PublishStatus(db as never, siteId)).hasUnpublishedChanges, true);
     const live = await loadRelease(db as never, releaseId);
     const liveHtml = renderPage(live!, findPageByPath(live!, '/')!, { mode: 'published', siteUrl: 'https://northline.kswd.ca' }).html;
     assert.doesNotMatch(liveHtml, /Draft-only heading/);
@@ -429,6 +445,8 @@ async function main() {
     const bundle = await loadDraftBundle(db as never, siteId);
     assert.notEqual((bundle!.content['home-services']?.heading as { html: string } | undefined)?.html, 'Draft-only heading');
     assert.ok(bundle!.ownerEdited.includes('home-hero/title'), 'owner locks survive restore');
+    // Back to exactly what's live (new revision numbers don't count as changes).
+    assert.equal((await getV2PublishStatus(db as never, siteId)).hasUnpublishedChanges, false);
   });
 
   await step('preview links are signed and scoped to the site', async () => {
@@ -437,6 +455,17 @@ async function main() {
     const claims = await verifyDraftToken(token);
     assert.deepEqual(claims, { siteId, mode: 'preview' });
     assert.equal(await verifyDraftToken(token.slice(0, -2) + 'xx'), null);
+  });
+
+  await step('owners can extend an expired preview link', async () => {
+    const expired = await createDraftToken(siteId, 'preview', -60);
+    assert.equal(await verifyDraftToken(expired), null);
+    assert.deepEqual(await inspectDraftToken(expired), { status: 'expired', siteId, mode: 'preview' });
+    assert.equal(await inspectDraftToken(expired.slice(0, -2) + 'xx'), null);
+    assert.equal(await draftLinkExtendedUntil(db as never, expired, siteId), null);
+    await extendDraftLink(db as never, expired, siteId, OWNER);
+    const until = await draftLinkExtendedUntil(db as never, expired, siteId);
+    assert.ok(until && until.getTime() > Date.now() + 6 * 24 * 3600 * 1000);
   });
 
   await step('duplicate copies an agent-built site with its design and content', async () => {

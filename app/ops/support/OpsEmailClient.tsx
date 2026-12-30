@@ -4,16 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Archive, ArrowLeft, FileEdit, FolderOpen, Forward, Inbox, Loader2, Mail, MailOpen, Paperclip, Plus, RefreshCw,
-  Reply, ReplyAll, RotateCcw, Search, Send, Settings, StickyNote, Trash2, X,
+  Reply, ReplyAll, RotateCcw, Search, Send, Settings, ShieldAlert, StickyNote, Trash2, X,
 } from 'lucide-react';
 import { formatAddressList, hasOtherRecipients, replyRecipients, subjectFor } from '@/lib/ops/mail/addresses';
 import MailComposer from '@/app/ops/email/MailComposer';
 import MailComposerDialog from '@/app/ops/email/MailComposerDialog';
 import MailMessage, { initialOf } from '@/app/ops/email/MailMessage';
 import MailSettings from '@/app/ops/email/MailSettings';
+import MarkSpamDialog from '@/app/ops/email/MarkSpamDialog';
+import SpamFilters from '@/app/ops/email/SpamFilters';
 import {
-  mailApi, shortDate,
-  type ComposeMode, type ComposeStart, type Counts, type Folder, type ListItem, type MailIdentity, type MailboxChoice, type Message,
+  conversations, mailApi, shortDate,
+  type BulkAction, type ComposeMode, type ComposeStart, type Counts, type Folder, type ListItem, type MailIdentity, type MailboxChoice, type Message,
   type SavedDraft, type Thread,
 } from '@/app/ops/email/mail-client';
 
@@ -22,6 +24,7 @@ const FOLDERS: { id: Folder; label: string; icon: React.ComponentType<{ classNam
   { id: 'drafts', label: 'Drafts', icon: FileEdit, empty: 'No drafts.' },
   { id: 'sent', label: 'Sent', icon: Send, empty: "You haven't sent anything yet." },
   { id: 'archive', label: 'Archive', icon: Archive, empty: 'Nothing archived.' },
+  { id: 'spam', label: 'Spam', icon: ShieldAlert, empty: 'No spam.' },
   { id: 'trash', label: 'Trash', icon: Trash2, empty: 'Trash is empty.' },
 ];
 
@@ -37,6 +40,36 @@ const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const CHECK_MAIL_MS = 2 * 60 * 1000;
 
 const COMPOSE_TITLE: Record<ComposeMode, string> = { new: 'New message', reply: 'Reply', reply_all: 'Reply all', forward: 'Forward' };
+
+/** What the list on screen is showing. Changing many at once goes by this, so it can only touch what was shown. */
+interface Listed {
+  folder: Folder;
+  mailbox: MailboxChoice;
+  search: string;
+  /** On every page, not just the ones loaded. */
+  total: number;
+  /** When the newest one last got mail. */
+  newest?: string;
+}
+
+/** Ticked conversations: `ids`, or with `all` everything in the list except `ids`. */
+interface Selection {
+  all: boolean;
+  ids: ReadonlySet<string>;
+}
+
+const NOTHING: Selection = { all: false, ids: new Set() };
+
+const BULK_BUTTONS: Partial<Record<Folder, { action: BulkAction; label: string; icon: React.ComponentType<{ className?: string }> }[]>> = {
+  inbox: [{ action: 'trash', label: 'Delete', icon: Trash2 }, { action: 'spam', label: 'Mark as spam', icon: ShieldAlert }],
+  archive: [{ action: 'trash', label: 'Delete', icon: Trash2 }, { action: 'spam', label: 'Mark as spam', icon: ShieldAlert }],
+  spam: [{ action: 'trash', label: 'Delete', icon: Trash2 }, { action: 'unspam', label: 'Not spam', icon: Inbox }],
+  trash: [{ action: 'delete', label: 'Delete for good', icon: Trash2 }, { action: 'untrash', label: 'Put back', icon: RotateCcw }],
+};
+
+const BULK_DONE: Record<BulkAction, string> = {
+  trash: 'moved to Trash', untrash: 'taken out of Trash', spam: 'moved to Spam', unspam: 'moved to the Inbox', delete: 'deleted for good',
+};
 
 /** Links from the overview and older bookmarks use ?status=. */
 function folderFrom(params: URLSearchParams): Folder {
@@ -78,6 +111,11 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
   const [listError, setListError] = useState<string | null>(null);
   const [showFolders, setShowFolders] = useState(false);
 
+  const [listed, setListed] = useState<Listed | null>(null);
+  const [selection, setSelection] = useState<Selection>(NOTHING);
+  const [working, setWorking] = useState<BulkAction | null>(null);
+  const [askSpam, setAskSpam] = useState(false);
+
   const [activeId, setActiveId] = useState<string | null>(searchParams.get('id'));
   const [thread, setThread] = useState<Thread | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -100,7 +138,7 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
     const request = ++listRequest.current;
     const params = new URLSearchParams({ folder, mailbox, page: String(upTo) });
     if (search) params.set('q', search);
-    const res = await mailApi<{ threads: ListItem[]; hasMore: boolean; counts: Counts }>(`threads?${params}`);
+    const res = await mailApi<{ threads: ListItem[]; hasMore: boolean; total: number; counts: Counts }>(`threads?${params}`);
     if (request !== listRequest.current) return; // a newer folder or search has taken over
     setLoading(false);
     if (res.error !== null) {
@@ -111,6 +149,10 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
     setPage(upTo);
     setHasMore(res.data.hasMore);
     setCounts(res.data.counts);
+    if (upTo === 0) {
+      setListed({ folder, mailbox, search, total: res.data.total, newest: res.data.threads[0]?.at });
+      setSelection(NOTHING);
+    }
     setItems((prev) => {
       if (upTo === 0) return res.data.threads;
       const known = new Set(prev.map((i) => i.key));
@@ -122,21 +164,75 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
   useEffect(() => { void loadList(); }, [loadList]);
   const refreshList = useCallback(() => void loadList(0, true), [loadList]);
 
+  // For work that finishes later: by then another folder or search can be open.
+  const latestLoad = useRef(loadList);
+  useEffect(() => { latestLoad.current = loadList; }, [loadList]);
+
   function reload(upTo = 0) {
     setLoading(true);
     void loadList(upTo);
   }
 
-  // Check for new mail while the page is in view, and when coming back to it.
+  // ── Ticking conversations ─────────────────────────────────────────────────
+
+  const total = listed?.total ?? 0;
+  const selected = selection.all ? total - selection.ids.size : selection.ids.size;
+  // Between choosing another folder or search and its answer, the old list is still on screen.
+  const settled = listed?.folder === folder && listed.mailbox === mailbox && listed.search === search;
+  const bulkButtons = BULK_BUTTONS[folder];
+  const isSelected = (id: string) => selection.ids.has(id) !== selection.all;
+
+  function toggle(id: string) {
+    setSelection(({ all, ids }) => {
+      const next = new Set(ids);
+      if (!next.delete(id)) next.add(id);
+      return { all, ids: next };
+    });
+  }
+
+  async function changeSelected(action: BulkAction, remember = false) {
+    if (!listed) return;
+    setWorking(action);
+    if (activeId && isSelected(thread?.id ?? activeId)) closeThread();
+    const res = await mailApi<{ changed: number }>('threads/bulk', {
+      method: 'POST',
+      body: {
+        action, folder: listed.folder, mailbox: listed.mailbox, q: listed.search, before: listed.newest,
+        all: selection.all, ids: [...selection.ids], remember,
+      },
+    });
+    setAskSpam(false);
+    if (res.error !== null) {
+      setWorking(null);
+      setNotice(res.error);
+      return;
+    }
+    setNotice(`${conversations(res.data.changed)} ${BULK_DONE[action]}.${remember ? ` New mail matching “${listed.search}” will go there too.` : ''}`);
+    await latestLoad.current();
+    setWorking(null);
+  }
+
+  function startBulk(action: BulkAction) {
+    if (action === 'spam' && listed?.search) return setAskSpam(true);
+    const what = conversations(selected);
+    // Deleting for good can't be undone, and "all" reaches past what is on screen.
+    if (action === 'delete' && !window.confirm(`Delete ${what} for good? This cannot be undone.`)) return;
+    if (action === 'trash' && selection.all && !window.confirm(`Move ${what} to Trash?`)) return;
+    if (action === 'spam' && selection.all && !window.confirm(`Mark ${what} as spam?`)) return;
+    void changeSelected(action);
+  }
+
+  // Check for new mail while the page is in view, and when coming back to it. Not while
+  // something is ticked: the list would start over and lose it.
   useEffect(() => {
-    const check = () => { if (document.visibilityState === 'visible' && page === 0) refreshList(); };
+    const check = () => { if (document.visibilityState === 'visible' && page === 0 && selected === 0) refreshList(); };
     const timer = setInterval(check, CHECK_MAIL_MS);
     document.addEventListener('visibilitychange', check);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [refreshList, page]);
+  }, [refreshList, page, selected]);
 
   // The navigation shows this number too, and only the server can redraw it.
   const unread = counts.unreadMine + counts.unreadTeam;
@@ -239,6 +335,7 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
 
   function switchFolder(next: Folder) {
     closeThread();
+    setSelection(NOTHING);
     setShowFolders(false);
     if (next === folder) return reload();
     setItems([]);
@@ -248,6 +345,7 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
 
   function runSearch(next: string) {
     closeThread();
+    setSelection(NOTHING);
     setSearchInput(next);
     if (next === search) return reload();
     setLoading(true);
@@ -315,8 +413,9 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
 
   const folderInfo = FOLDERS.find((f) => f.id === folder)!;
   const last = [...messages].reverse().find((m) => m.direction === 'inbound') ?? messages[messages.length - 1];
-  const showMailboxes = folder === 'inbox' || folder === 'archive' || folder === 'trash';
+  const showMailboxes = folder !== 'sent' && folder !== 'drafts';
   const archived = thread?.status === 'resolved' || thread?.status === 'closed';
+  const spam = thread?.status === 'spam';
 
   const folderButtons = FOLDERS.map((f) => {
     const Icon = f.icon;
@@ -437,6 +536,7 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
                       onClick={() => {
                         if (m.id === mailbox) return;
                         closeThread();
+                        setSelection(NOTHING);
                         setLoading(true);
                         setMailbox(m.id);
                       }}
@@ -450,6 +550,43 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
               </div>
             )}
           </div>
+
+          {settled && total > 0 && (bulkButtons || search) && (
+            <div className="flex min-h-9 flex-none flex-wrap items-center gap-x-1 gap-y-1 border-b border-gray-800 py-1 pl-3.5 pr-3 text-xs text-gray-400">
+              {bulkButtons ? (
+                <label className="flex flex-1 cursor-pointer items-center gap-3 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={selected === total}
+                    ref={(el) => { if (el) el.indeterminate = selected > 0 && selected < total; }}
+                    onChange={() => setSelection(selected === total ? NOTHING : { all: true, ids: new Set() })}
+                    disabled={working !== null}
+                    aria-label={`Select all ${total}`}
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-emerald-600 [color-scheme:dark]"
+                  />
+                  {selected === 0
+                    ? search ? `${total} match${total === 1 ? '' : 'es'}` : conversations(total)
+                    : selected === total ? `All ${total} selected` : `${selected} of ${total} selected`}
+                </label>
+              ) : (
+                <span>{total} match{total === 1 ? '' : 'es'}</span>
+              )}
+              {selected > 0 && bulkButtons?.map(({ action, label, icon: Icon }) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={working !== null}
+                  onClick={() => startBulk(action)}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 font-semibold transition-colors disabled:opacity-50 ${
+                    action === 'delete' ? 'text-red-400 hover:bg-red-500/10' : 'text-gray-200 hover:bg-gray-800 hover:text-white'
+                  }`}
+                >
+                  {working === action ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />} {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {folder === 'spam' && <SpamFilters onNotice={setNotice} />}
 
           {listError ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-gray-400">
@@ -468,14 +605,27 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
               {items.map((item) => {
                 const active = item.kind === 'thread' && thread?.id === item.id;
                 return (
-                  <li key={item.key}>
+                  <li
+                    key={item.key}
+                    className={`flex border-l-2 transition-colors ${active ? 'border-l-emerald-400 bg-gray-900' : 'border-l-transparent hover:bg-gray-900/60'}`}
+                  >
+                    {bulkButtons && (
+                      <label className="flex shrink-0 cursor-pointer items-start py-3 pl-3 pr-1 pt-[1.1rem]">
+                        <input
+                          type="checkbox"
+                          checked={settled && isSelected(item.id)}
+                          onChange={() => toggle(item.id)}
+                          disabled={!settled || working !== null}
+                          aria-label={`Select ${item.who}: ${item.subject || '(no subject)'}`}
+                          className="h-4 w-4 cursor-pointer accent-emerald-600 [color-scheme:dark]"
+                        />
+                      </label>
+                    )}
                     <button
                       type="button"
                       onClick={() => void openItem(item)}
                       aria-current={active ? 'true' : undefined}
-                      className={`flex w-full items-start gap-3 border-l-2 py-3 pl-3 pr-4 text-left transition-colors ${
-                        active ? 'border-emerald-400 bg-gray-900' : 'border-transparent hover:bg-gray-900/60'
-                      }`}
+                      className={`flex min-w-0 flex-1 items-start gap-3 py-3 pr-4 text-left ${bulkButtons ? 'pl-2' : 'pl-3'}`}
                     >
                       <span className="flex w-2 shrink-0 justify-center pt-1.5">
                         {item.unread && <span className="h-2 w-2 rounded-full bg-emerald-400" aria-label="Unread" />}
@@ -546,7 +696,7 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
                     </p>
                   </div>
 
-                  {thread.answered && !thread.trashed && (
+                  {thread.answered && !thread.trashed && !spam && (
                     <>
                       <select
                         value={thread.status}
@@ -589,7 +739,16 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
                     </>
                   ) : (
                     <>
-                      {thread.answered && (
+                      {spam && (
+                        <button
+                          type="button"
+                          onClick={() => void change({ status: 'open' }, true)}
+                          className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-gray-200 hover:bg-gray-800 hover:text-white"
+                        >
+                          <Inbox className="h-3.5 w-3.5" /> Not spam
+                        </button>
+                      )}
+                      {thread.answered && !spam && (
                         <>
                           <button type="button" className={iconButton} onClick={() => void change({ unread: true }, true)} title="Mark as unread" aria-label="Mark as unread"><MailOpen className="h-4 w-4" /></button>
                           {archived ? (
@@ -699,6 +858,19 @@ export default function OpsEmailClient({ identity: initialIdentity, loginEmail }
             sentNotice(sent);
             refreshList();
           }}
+        />
+      )}
+
+      {askSpam && listed && (
+        <MarkSpamDialog
+          count={selected}
+          everything={selected === total}
+          search={listed.search}
+          mailbox={listed.mailbox}
+          workEmail={identity.workEmail}
+          working={working !== null}
+          onClose={() => setAskSpam(false)}
+          onConfirm={(remember) => void changeSelected('spam', remember)}
         />
       )}
 

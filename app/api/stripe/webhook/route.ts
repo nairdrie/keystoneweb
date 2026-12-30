@@ -7,8 +7,10 @@ import { initiateVercelTransfer } from '@/app/api/domains/transfer/route';
 import { provisionLaunch } from '@/lib/launch-service/provision';
 import { getPlanByName } from '@/lib/plans';
 import { findPlanItem, resolvePlanFromSubscription } from '@/lib/subscription/billing-interval';
+import { downgradeScheduleHasTakenEffect } from '@/lib/subscription/plan-change';
 import Stripe from 'stripe';
 import { trackEvent } from '@/lib/analytics';
+import { queuePrintfulFulfillment } from '@/lib/printful/queue';
 
 // Initialize Stripe only when API key is available
 const getStripeClient = () => {
@@ -184,10 +186,35 @@ export async function POST(request: NextRequest) {
             isDomainSwitch === 'true',
           );
 
+          let refunded = false;
           if (result.success) {
             console.log(`✅ Domain ${domain} purchased and linked successfully`);
           } else {
             console.error(`❌ Domain purchase failed for ${domain}:`, result.error);
+
+            // The customer paid but no domain was registered: refund them.
+            const paymentIntentId = typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id;
+            if (paymentIntentId) {
+              try {
+                await getStripeClient().refunds.create(
+                  {
+                    payment_intent: paymentIntentId,
+                    metadata: { type: 'domain_purchase_failed', domainPurchaseId, domain },
+                  },
+                  { idempotencyKey: `domain-purchase-refund-${domainPurchaseId}` },
+                );
+                refunded = true;
+                await supabase
+                  .from('domain_purchases')
+                  .update({ refunded_at: new Date().toISOString() })
+                  .eq('id', domainPurchaseId);
+                console.log(`↩️ Refunded failed domain purchase ${domainPurchaseId}`);
+              } catch (refundErr) {
+                console.error(`Failed to refund domain purchase ${domainPurchaseId}:`, refundErr);
+              }
+            }
           }
 
           // Record domain purchase transaction
@@ -204,7 +231,7 @@ export async function POST(request: NextRequest) {
             status: result.success ? 'succeeded' : 'failed',
             invoice_url: checkoutUrls.invoice_url,
             invoice_pdf: checkoutUrls.invoice_pdf,
-            metadata: { domain, domainPurchaseId, siteId },
+            metadata: { domain, domainPurchaseId, siteId, ...(refunded ? { refunded: true } : {}) },
           });
 
           break;
@@ -475,6 +502,9 @@ export async function POST(request: NextRequest) {
             console.error('Failed to update order status:', error);
             return NextResponse.json({ error: 'Failed to update order' }, { status: 500 });
           }
+
+          // Printful-linked lines go to Printful (no-op otherwise; idempotent on retries).
+          queuePrintfulFulfillment(order.id);
 
           // Fetch site name + logo for customer emails
           const { data: webhookSiteInfo } = await supabase
@@ -827,6 +857,28 @@ export async function POST(request: NextRequest) {
           // Subscription not tracked in our DB (e.g. created before this webhook was set up)
           console.warn(`Subscription ${subscription.id} not found in user_subscriptions; skipping sync.`);
           break;
+        }
+
+        // ── Finish a scheduled downgrade ───────────────────────────────────
+        // Pro → Basic downgrades run through a subscription schedule (see
+        // app/api/stripe/plan-change). Once the Basic phase has started the
+        // schedule has nothing left to do, and leaving it attached would block
+        // later changes like a billing-cycle switch — so release it.
+        if (event.type === 'customer.subscription.updated' && subscription.schedule) {
+          try {
+            const stripeClient = getStripeClient();
+            const scheduleId = typeof subscription.schedule === 'string'
+              ? subscription.schedule
+              : subscription.schedule.id;
+            const schedule = await stripeClient.subscriptionSchedules.retrieve(scheduleId);
+            if (downgradeScheduleHasTakenEffect(schedule)) {
+              await stripeClient.subscriptionSchedules.release(scheduleId);
+              console.log(`✅ Released completed downgrade schedule ${scheduleId} for ${subscription.id}`);
+            }
+          } catch (scheduleErr) {
+            // Non-blocking — the schedule releases itself at the end of its phase anyway.
+            console.error(`Failed to check/release schedule on ${subscription.id}:`, scheduleErr);
+          }
         }
 
         // Record subscription status change

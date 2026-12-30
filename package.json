@@ -10,7 +10,7 @@
     "lint": "eslint",
     "template:previews": "node scripts/generate-template-previews.mjs",
     "test:ai-builder": "node scripts/verify-ai-builder-capabilities.mjs && node scripts/verify-ai-generated-preset-fixtures.mjs",
-    "test:billing": "node scripts/verify-billing-interval.mjs",
+    "test:billing": "node scripts/verify-billing-interval.mjs && node scripts/verify-plan-change.mjs",
     "test:blocks": "node scripts/verify-block-regressions.mjs && node scripts/verify-layout-settings.mjs && node scripts/verify-estimate-quote.mjs && node scripts/verify-settings-schemas.mjs",
     "test:marketing": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verify-marketing-bidding.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verify-marketing-schedule.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verify-marketing-geo.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verify-marketing-conversions.mjs",
     "test:ops-mail": "tsx scripts/verify-ops-mail.ts",
@@ -18,9 +18,11 @@
     "test:site-switcher": "tsx scripts/verify-site-switcher.ts",
     "test:shop": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/verify-shop.mjs",
     "test:visual:card-presets": "node scripts/playwright-card-preset-edit-smoke.mjs",
-    "test:v2": "tsx scripts/verify-v2-engine.ts && tsx scripts/verify-v2-flow.ts && node scripts/build-ks-text-editor.mjs --check",
+    "test:v2": "tsx scripts/verify-v2-engine.ts && tsx scripts/verify-v2-flow.ts && tsx scripts/verify-v2-membership.ts && tsx scripts/verify-v2-chat.ts && tsx scripts/verify-static-sites.ts && tsx scripts/verify-printful.ts && node scripts/build-ks-text-editor.mjs --check",
     "build:ks-text-editor": "node scripts/build-ks-text-editor.mjs",
     "test:v2:e2e": "tsx scripts/e2e-v2-editor.ts",
+    "test:static:e2e": "tsx scripts/e2e-static-sites.ts",
+    "test:v2:e2e:phone": "tsx scripts/e2e-v2-editor-phone.ts",
     "test:v2:e2e:oauth": "tsx scripts/e2e-mcp-oauth.ts"
   },
   "dependencies": {
@@ -58,7 +60,8 @@
     "sanitize-html": "^2.17.0",
     "stripe": "^20.4.0",
     "svix": "^1.88.0",
-    "uuid": "^13.0.0"
+    "uuid": "^13.0.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -67,6 +70,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/sanitize-html": "^2.16.0",
+    "@types/yauzl": "^3.4.0",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",

@@ -79,12 +79,15 @@ export default async function OpsUsersPage({
   const subscriptions: Record<string, any> = {};
 
   const phoneNumbers: Record<string, string> = {};
+  const staticHosting = new Set<string>();
 
   if (userIds.length) {
-    const [sitesRes, subsRes] = await Promise.all([
+    const [sitesRes, subsRes, staticRes] = await Promise.all([
       db.from('sites').select('user_id, is_published, business_profile').in('user_id', userIds).not('user_id', 'is', null),
-      db.from('user_subscriptions').select('*').in('user_id', userIds)
+      db.from('user_subscriptions').select('*').in('user_id', userIds),
+      db.from('static_hosting_accounts').select('user_id').in('user_id', userIds)
     ]);
+    for (const row of staticRes.data ?? []) staticHosting.add(row.user_id);
 
     if (sitesRes.data) {
       for (const row of sitesRes.data) {
@@ -121,6 +124,7 @@ export default async function OpsUsersPage({
       totalSites: totalSiteCounts[u.id] ?? 0,
       publishedSites: publishedSiteCounts[u.id] ?? 0,
       phone: phoneNumbers[u.id] ?? null,
+      staticHosting: staticHosting.has(u.id),
     };
   });
 
@@ -204,7 +208,7 @@ export default async function OpsUsersPage({
                   {new Date(u.createdAt).toLocaleDateString('en-CA')}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <UserActions userId={u.id} userEmail={u.email} isBanned={u.isBanned} currentPlan={u.plan} phone={u.phone} />
+                  <UserActions userId={u.id} userEmail={u.email} isBanned={u.isBanned} currentPlan={u.plan} phone={u.phone} staticHosting={u.staticHosting} />
                 </td>
               </tr>
             ))}

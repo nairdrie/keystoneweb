@@ -28,6 +28,7 @@ export default function DesignRouter() {
   // Switching from one site to another: start clean, in whichever editor the new site uses.
   const switching = Boolean(siteId && resolved?.requested && resolved.requested !== siteId);
   if (!resolved || switching) return <EditorLoadingScreen />;
+  // Keyed by site so switching sites starts a fresh editor (page, selection, canvas).
   if (resolved.engine === 'sections_v2' && resolved.siteId) return <V2Editor key={resolved.siteId} siteId={resolved.siteId} />;
   return <EditorContent />;
 }

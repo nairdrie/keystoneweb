@@ -6,6 +6,7 @@
  */
 import http from 'node:http';
 import { FakeSupabase } from './fake-supabase';
+import { STATIC_RPCS } from './static-rpcs';
 
 type Row = Record<string, unknown>;
 
@@ -26,8 +27,10 @@ function splitGroup(group: string): string[] {
   let depth = 0;
   let quoted = false;
   let part = '';
+  let escaped = false;
   for (const ch of group) {
-    if (ch === '"') quoted = !quoted;
+    if (ch === '"' && !escaped) quoted = !quoted;
+    escaped = quoted && ch === '\\' && !escaped;
     if (!quoted && ch === '(') depth++;
     if (!quoted && ch === ')') depth--;
     if (ch === ',' && !quoted && depth === 0) {
@@ -47,7 +50,7 @@ function parseCondition(raw: string): (row: Row) => boolean {
   }
   const dot = raw.indexOf('.');
   const column = raw.slice(0, dot);
-  const test = parseFilter(raw.slice(dot + 1).replace(/\."([\s\S]*)"$/, '.$1'));
+  const test = parseFilter(raw.slice(dot + 1).replace(/\."([\s\S]*)"$/, (_, text: string) => `.${text.replace(/\\([\s\S])/g, '$1')}`));
   return (row) => test(row[column]);
 }
 
@@ -85,7 +88,10 @@ function parseFilter(raw: string): (v: unknown) => boolean {
     }
     case 'ilike':
     case 'like': {
-      const re = new RegExp(`^${val.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/[%*]/g, '.*')}$`, op === 'ilike' ? 'i' : '');
+      // As in Postgres: % is anything, _ is one character, and a backslash makes either one literal.
+      const source = val.replace(/\\([\s\S])|[%*]|_|[.+?^${}()|[\]]/g, (ch, literal?: string) =>
+        literal ? literal.replace(/[^\w\s]/, '\\$&') : ch === '_' ? '.' : /[%*]/.test(ch) ? '.*' : `\\${ch}`);
+      const re = new RegExp(`^${source}$`, op === 'ilike' ? 'is' : 's');
       return (v) => re.test(s(v) ?? '');
     }
     default: return () => true;
@@ -182,8 +188,23 @@ export async function startFakeSupabase(port: number) {
       if (up && req.method === 'GET' && up[1] !== 'list') {
         const buf = db.storageObjects[`${up[1]}/${decodeURIComponent(up[2])}`];
         if (!buf) return send(400, { error: 'not_found', message: 'Object not found' });
+        const range = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range || ''));
+        if (range) {
+          res.writeHead(206, { 'Content-Type': 'application/octet-stream' });
+          return res.end(buf.subarray(Number(range[1]), Number(range[2]) + 1));
+        }
         res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
         return res.end(buf);
+      }
+      if (up && up[1] === 'list' && up[2] === 'static-sites') {
+        // One level of a folder, like the real API: files, and folders (id null).
+        const { prefix = '', limit = 100 } = JSON.parse(raw.toString() || '{}') as { prefix?: string; limit?: number };
+        const root = `${up[2]}/${prefix}/`;
+        const names = new Map<string, boolean>();
+        for (const key of Object.keys(db.storageObjects)) {
+          if (key.startsWith(root)) names.set(key.slice(root.length).split('/')[0], key.slice(root.length).includes('/'));
+        }
+        return send(200, [...names].slice(0, limit).map(([name, folder]) => ({ name, id: folder ? null : name })));
       }
       if (up && req.method === 'POST') {
         const path = decodeURIComponent(up[2]);
@@ -195,7 +216,10 @@ export async function startFakeSupabase(port: number) {
       // ── PostgREST ─────────────────────────────────────────────────────────
       const m = url.pathname.match(/^\/rest\/v1\/(.+)$/);
       if (!m) return send(404, { message: 'not found' });
-      if (m[1].startsWith('rpc/')) return send(200, null);
+      if (m[1].startsWith('rpc/')) {
+        const fn = STATIC_RPCS[m[1].slice(4)];
+        return fn ? send(200, fn(db, JSON.parse(raw.toString() || '{}')) ?? 'null') : send(200, null);
+      }
       const table = m[1];
       const prefer = String(req.headers.prefer || '');
       const wantsObject = String(req.headers.accept || '').includes('vnd.pgrst.object+json');

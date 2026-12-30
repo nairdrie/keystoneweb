@@ -33,6 +33,10 @@ interface SiteSwitcherMenuProps {
   /** Offer to take other live sites offline from here. */
   allowUnpublish?: boolean;
   accent?: keyof typeof ACCENTS;
+  /** The current site's name as the host shows it, when that is newer than the saved one. */
+  currentLabel?: string;
+  /** Fill the host's own sheet (phones) instead of floating under a button. */
+  inline?: boolean;
   /** Position and width. */
   className?: string;
 }
@@ -47,7 +51,7 @@ function savedSort(): SiteSort {
 }
 
 export default function SiteSwitcherMenu({
-  currentSiteId, onSelect, onClose, onCreate, allowUnpublish = false, accent = 'red', className = 'left-0 top-full mt-1 w-80',
+  currentSiteId, onSelect, onClose, onCreate, allowUnpublish = false, accent = 'red', currentLabel, inline = false, className = 'left-0 top-full mt-1 w-80',
 }: SiteSwitcherMenuProps) {
   const router = useRouter();
   const [sites, setSites] = useState<SiteListItem[] | null>(null);
@@ -76,6 +80,7 @@ export default function SiteSwitcherMenu({
   }, []);
 
   useEffect(() => {
+    if (inline) return; // the sheet closes itself
     const onDown = (e: MouseEvent) => {
       if (!(e.target as Element | null)?.closest?.('[data-site-switcher]')) closeRef.current();
     };
@@ -90,9 +95,13 @@ export default function SiteSwitcherMenu({
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('blur', onBlur);
     };
-  }, []);
+  }, [inline]);
 
-  const found = useMemo(() => searchSites(sites ?? [], query), [sites, query]);
+  const named = useMemo(
+    () => (sites ?? []).map((s) => (currentLabel && s.id === currentSiteId ? { ...s, siteSlug: currentLabel } : s)),
+    [sites, currentLabel, currentSiteId],
+  );
+  const found = useMemo(() => searchSites(named, query), [named, query]);
   const shown = useMemo(() => sortSites(filterSites(found, status), sort), [found, status, sort]);
   const showTools = (sites?.length ?? 0) > 1;
 
@@ -148,7 +157,7 @@ export default function SiteSwitcherMenu({
   const message = failed ? "Couldn't load your sites" : !sites ? null : sites.length === 0 ? 'No sites yet' : shown.length === 0 ? 'No sites match' : null;
 
   return (
-    <div className={`absolute z-[2000] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white text-left shadow-2xl animate-in fade-in slide-in-from-top-2 ${className}`}>
+    <div className={inline ? 'text-left' : `absolute z-[2000] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white text-left shadow-2xl animate-in fade-in slide-in-from-top-2 ${className}`}>
       {showTools && (
         <div className="space-y-2 border-b border-slate-100 p-2">
           <div className={`flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 ${colours.focus}`}>
@@ -202,14 +211,14 @@ export default function SiteSwitcherMenu({
       {message && <div className="px-3 py-5 text-center text-xs text-slate-500" role="status">{message}</div>}
 
       {shown.length > 0 && (
-        <div ref={listRef} className="max-h-64 space-y-0.5 overflow-y-auto p-2">
+        <div ref={listRef} className={`space-y-0.5 p-2 ${inline ? '' : 'max-h-64 overflow-y-auto'}`}>
           {shown.map((site, index) => {
             const isActive = site.id === currentSiteId;
             const detail = (site.isPublished && site.domain) || site.category;
             return (
               <div
                 key={site.id}
-                className={`flex items-center gap-2 rounded-lg px-3 text-xs transition-colors ${
+                className={`flex items-center gap-2 rounded-lg px-3 transition-colors ${inline ? 'text-base' : 'text-xs'} ${
                   isActive ? colours.active : 'text-slate-700 hover:bg-slate-100'
                 } ${index === highlighted ? 'ring-1 ring-inset ring-slate-300' : ''}`}
               >
@@ -217,7 +226,7 @@ export default function SiteSwitcherMenu({
                   <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${site.isPublished ? 'bg-green-500' : 'bg-slate-300'}`} title={site.isPublished ? 'Live' : 'Draft'} />
                   <span className="min-w-0">
                     <span className="block truncate">{siteLabel(site)}</span>
-                    {detail && <span className="block truncate text-[10px] font-normal text-slate-400">{detail}</span>}
+                    {detail && <span className={`block truncate font-normal text-slate-400 ${inline ? 'text-xs' : 'text-[10px]'}`}>{detail}</span>}
                   </span>
                 </button>
                 {allowUnpublish && site.isPublished && !isActive && (
@@ -242,7 +251,7 @@ export default function SiteSwitcherMenu({
         <button
           type="button"
           onClick={() => { onClose(); if (onCreate) onCreate(); else router.push('/onboarding'); }}
-          className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-bold ${colours.create}`}
+          className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-bold ${inline ? 'text-base' : 'text-xs'} ${colours.create}`}
         >
           <Plus className="h-3.5 w-3.5" />
           Create New Site
