@@ -5,7 +5,7 @@
  */
 import { GLOBAL_BINDINGS, SCRIPT_HOST_ALLOWLIST, BUDGETS } from './policy';
 
-export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'membership', 'chatbot', 'forms', 'scripts', 'quality', 'workflow', 'example'] as const;
+export const GUIDE_TOPICS = ['overview', 'sections', 'theme', 'content', 'business', 'membership', 'chatbot', 'forms', 'scripts', 'quality', 'workflow', 'example', 'static'] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
 const overview = `# Building a Keystone site
@@ -454,7 +454,41 @@ export default (root) => {
 </script>
 \`\`\``;
 
-const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, membership, chatbot, forms, scripts, quality, workflow, example };
+const staticSites = `# Static sites: host a ready-made folder
+
+For small web apps that are already built: an index.html plus JS, CSS, images and data, served byte for byte at
+\`<address>.kswd.ca\`. Nothing is added to the pages, and the owner has no editor for them. For a business website use
+create_site instead. The tools only appear if Keystone turned static hosting on for the account.
+
+## Steps
+1. \`create_static_site\` { name, address, unlisted }. The address can't be changed later.
+2. \`create_static_upload\` → give \`upload_url\` to the owner to drop the zip on, or run \`upload_command\` where the zip is.
+3. \`get_static_site\` until the version is "draft". If it is "failed", the error names the file and why; fix it and use the
+   same link again. \`list_static_files\` has every SHA-256 if you want to compare with the originals.
+4. \`preview_static_version\` → a private link. Open it and check the browser console.
+5. \`publish_static_version\`. To update, start again at step 2; to roll back, publish an earlier version_id.
+6. \`delete_static_versions\` removes old versions for good. \`unpublish_static_site\` takes the site offline.
+Ask the owner before you publish, unpublish or delete.
+
+## The zip
+- Zip the folder that has index.html in it. One folder around everything is fine.
+- Up to 2,000 files, 25 MB per file, 250 MB in total. No links, and no zip password (files you encrypted yourself are fine).
+- Not possible: a folder called \`_next\` or \`_vercel\` at the top (rename it in the build settings).
+
+## How it is served
+- Every file is at the path it had in the folder; \`/\` is index.html. Paths are case-sensitive. Folders have no index and no
+  listing, so link to \`about/index.html\`, not \`about/\`. A missing file is a real 404: apps with their own routes need
+  addresses like \`/#/page\`.
+- The site may run any script, inline code, Web Crypto and \`blob:\` URLs, and fetch its own files and other sites.
+- No service workers, no server code, and no Keystone features (forms, /api, booking, analytics).
+- Publishing switches every file at once. Browsers check for changes each time, so nobody needs a hard refresh.
+- Each site has a monthly traffic limit (see get_static_site). At the limit it pauses until next month.
+
+## Privacy
+\`unlisted: true\` tells search engines not to index the site. It is not a password: anyone with the address can download
+every file. Private files must be encrypted before upload.`;
+
+const TOPICS: Record<GuideTopic, string> = { overview, sections, theme, content, business, membership, chatbot, forms, scripts, quality, workflow, example, static: staticSites };
 
 export function getGuide(topic?: string): string {
   if (topic === 'all') return GUIDE_TOPICS.map((t) => TOPICS[t]).join('\n\n---\n\n');

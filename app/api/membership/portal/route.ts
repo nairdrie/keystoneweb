@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { verifyMemberTokenAny, hashToken, MEMBER_COOKIE_NAME } from '@/lib/membership/auth';
+import { verifyMemberTokenAny, hashToken, readMemberToken } from '@/lib/membership/auth';
 import Stripe from 'stripe';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
@@ -13,7 +13,7 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
  */
 export async function POST(request: NextRequest) {
   try {
-    const token = request.cookies.get(MEMBER_COOKIE_NAME)?.value;
+    const token = readMemberToken(request.cookies);
     if (!token) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }

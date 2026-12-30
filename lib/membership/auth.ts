@@ -127,7 +127,23 @@ export function getPasswordResetExpiresAt(): Date {
 
 // ─── Cookie config ──────────────────────────────────────────────────────────
 
-export const MEMBER_COOKIE_NAME = 'ks_member_token';
+// Browsers only accept a __Host- cookie from the exact host that uses it, over https. Without the prefix, a page on
+// another *.kswd.ca site could plant its own ks_member_token here and swap a visitor's session.
+export const MEMBER_COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-ks_member_token' : 'ks_member_token';
+
+/** The name before the prefix. Sessions last TOKEN_EXPIRY_DAYS, so reading it can go a week after the prefix ships. */
+const LEGACY_MEMBER_COOKIE_NAME = 'ks_member_token';
+
+export function readMemberToken(cookies: { get(name: string): { value: string } | undefined }): string | undefined {
+  return cookies.get(MEMBER_COOKIE_NAME)?.value || cookies.get(LEGACY_MEMBER_COOKIE_NAME)?.value;
+}
+
+/** Sign out: clear the cookie under both names. A __Host- cookie is only cleared by one with the same attributes. */
+export function clearMemberCookie(response: { cookies: { set(name: string, value: string, options: object): unknown } }) {
+  for (const name of new Set([MEMBER_COOKIE_NAME, LEGACY_MEMBER_COOKIE_NAME])) {
+    response.cookies.set(name, '', { ...getMemberCookieOptions(), maxAge: 0 });
+  }
+}
 
 export function getMemberCookieOptions(domain?: string) {
   return {

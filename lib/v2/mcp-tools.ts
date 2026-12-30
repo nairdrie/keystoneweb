@@ -42,6 +42,8 @@ import { articleTemplate, postIndexPage } from './articles';
 import { listPrintfulProducts, storeReadiness, upsertProducts } from './store-setup';
 import { opAddChatbot, opAskChatbot, opGetChatbot } from './chat/ops';
 import { CHAT_LIMITS, opConfigureChatbot, type ChatbotInput } from './chat/settings';
+import { STATIC_TOOLS } from '@/lib/static/tools';
+import { staticHostingEnabled } from '@/lib/static/store';
 import { opConfigureMembership, opGetMembership, opUpsertMembershipPackages, type MembershipSettingsInput, type PackageInput } from './membership';
 
 type Json = Record<string, unknown>;
@@ -51,13 +53,17 @@ export interface ToolContext {
   auth: TokenIdentity;
 }
 
-interface ToolDef {
+export interface ToolDef {
   name: string;
   title: string;
   description: string;
   scope: TokenScope;
   readOnly?: boolean;
   staffOnly?: boolean;
+  /** Destructive in the MCP sense (a hint for clients), beyond the ones listed in toolList(). */
+  destructive?: boolean;
+  /** Only for accounts with this feature turned on. */
+  feature?: 'static';
   inputSchema: Json;
   run: (args: Json, ctx: ToolContext) => Promise<unknown>;
 }
@@ -1154,21 +1160,27 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-export function toolList(auth: TokenIdentity) {
-  return TOOLS.filter((t) => !t.staffOnly || auth.isStaff).map((t) => ({
+const ALL_TOOLS: ToolDef[] = [...TOOLS, ...STATIC_TOOLS];
+
+export async function toolList({ db, auth }: ToolContext) {
+  const staticHosting = await staticHostingEnabled(db, auth.userId);
+  return ALL_TOOLS.filter((t) => (!t.staffOnly || auth.isStaff) && (!t.feature || staticHosting)).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
     inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: ['delete_page', 'delete_section', 'restore_version', 'publish'].includes(t.name) },
+    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive || ['delete_page', 'delete_section', 'restore_version', 'publish'].includes(t.name) },
   }));
 }
 
 export async function callTool(name: string, args: Json, ctx: ToolContext): Promise<{ result?: unknown; error?: string; details?: unknown }> {
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool || (tool.staffOnly && !ctx.auth.isStaff)) return { error: `Unknown tool "${name}"` };
   if (!ctx.auth.scopes.includes(tool.scope)) return { error: `This token lacks the ${tool.scope} scope` };
   try {
+    if (tool.feature && !(await staticHostingEnabled(ctx.db, ctx.auth.userId))) {
+      return { error: 'Static hosting is not turned on for this account. Keystone turns it on per account.' };
+    }
     return { result: await tool.run(args || {}, ctx) };
   } catch (e) {
     if (e instanceof OpError) return { error: e.message, details: e.details };

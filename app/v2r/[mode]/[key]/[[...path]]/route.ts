@@ -23,7 +23,7 @@ import { draftLinkExtendedUntil, extendDraftLink } from '@/lib/v2/draft-link-ext
 import { escapeHtml } from '@/lib/v2/sanitize';
 import { requireSiteAccess, SiteAccessDeniedError } from '@/lib/auth/site-access';
 import { renderSitePath } from '@/lib/v2/articles';
-import { MEMBER_COOKIE_NAME } from '@/lib/membership/auth';
+import { readMemberToken } from '@/lib/membership/auth';
 import { resolveMemberVisitor } from '@/lib/membership/access';
 
 export const dynamic = 'force-dynamic';
@@ -114,7 +114,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const hostKind = parseHost(host).kind;
     const siteUrl = site.custom_domain ? `https://${site.custom_domain}` : bundle.site.domain ? `https://${bundle.site.domain}` : `https://${host}`;
     // The member cookie is host-only on the site's own domain; on the app host there is none.
-    const memberToken = request.cookies.get(MEMBER_COOKIE_NAME)?.value;
+    const memberToken = readMemberToken(request.cookies);
     const rendered = await renderSitePath(db, bundle, site.id, pathname, {
       mode: 'published',
       siteUrl,

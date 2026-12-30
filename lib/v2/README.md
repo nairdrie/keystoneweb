@@ -197,6 +197,31 @@ classic chat block and its `chat_*` tables).
   Visitors are counted by a keyed hash of their IP address; the address isn't stored.
 - Previews show a sample answer (drafts run in an opaque origin and can't call the API).
 
+## Static sites
+
+Folders of ready-made files served byte for byte at `<address>.kswd.ca`, managed only through the MCP. Code in
+`lib/static/`, `app/static-site/` and `app/api/static-upload/`; tables, SQL functions and the private `static-sites` bucket
+in migration 104. They are **not** rows in `sites`, so the editor, admin, sitemap, custom domains and publishing never see
+them; only the address is shared (triggers keep the two kinds from taking each other's).
+
+- **Turning it on**: per account, Ops → Users → folder icon (or a row in `static_hosting_accounts`). Off means the tools
+  disappear and the account's static sites go offline at once. Nobody but the service role can write these tables.
+- **Requests**: `middleware.ts` → `serveStatic()` asks `static_resolve()` what the address serves *now* and rewrites to
+  `/static-site/<version>/<file>`, which streams from the bucket. Publishing changes one row. The CDN keeps files under the
+  version's URL, so a replaced version is never asked for again. `/api`, `/ks` and Keystone's own images don't exist on
+  these hosts. The extra `config.matcher` entries exist so images and `/assets` reach the middleware on `*.kswd.ca`.
+- **Uploads**: the zip goes to storage in 16 MB parts (our functions take 4.5 MB at most), then `lib/static/zip.ts` checks
+  and unpacks it in memory: paths, links, sizes (declared and real), checksums. A version never changes once it is ready.
+- **Isolation**: their code runs on its own `*.kswd.ca` origin and is never served from `keystoneweb.ca`, where the login
+  cookies are. Previews get an origin each (`ksp-<key>.kswd.ca`). Service workers are refused: one would outlive a
+  rollback. An address is never given to another account. Member sessions use a `__Host-` cookie, which other `kswd.ca`
+  sites can't plant.
+- **Traffic**: each site pauses at `STATIC_MONTHLY_GB` (default 5) per calendar month, so one site can't use up the
+  hosting plan everyone shares.
+- **Before offering this to customers**: get `kswd.ca` on the Public Suffix List, move the files to storage with free
+  egress, and have a way to receive and act on abuse reports. Keystone can't scan these files.
+- Tests: `scripts/verify-static-sites.ts` (in `test:v2`) and `npm run test:static:e2e` (400 files, real browser).
+
 ## "Powered by Keystone" (required on every site)
 
 Enforced by the platform, so it holds for external MCP agents, Archie and our team alike:

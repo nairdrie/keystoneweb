@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import {
   APP_URL,
   COOKIE_DOMAIN,
   parseHost,
 } from '@/lib/env/domain';
+import { previewKeyFrom } from '@/lib/static/config';
+import { isStaticAddress, rememberedStatic, resolveStatic, serveStatic, staticPath } from '@/lib/static/serve';
 
 /**
  * Middleware for handling:
@@ -13,6 +15,7 @@ import {
  * 3. Custom domain routing (user-owned domains pointed via DNS)
  * 4. Ops dashboard routing (ops.keystoneweb.ca / ops.staging.keystoneweb.ca → /ops/*)
  * 5. Per-site URL redirects (site_redirects table, e.g. /contact-us → /contact)
+ * 6. Static sites (uploaded folders of files, see lib/static): every path is one of their files
  *
  * Environment-specific domains live in lib/env/domain.ts.
  */
@@ -137,13 +140,32 @@ function rewriteToV2(request: NextRequest, siteId: string, pathname: string): Ne
   return response;
 }
 
-export async function middleware(request: NextRequest) {
+/** Paths the middleware used to skip. It now sees them on *.kswd.ca (see config.matcher), for static sites only. */
+const SKIPPED_PATH = /^\/(?:assets|favicon\.ico|auth\/callback)|\.(?:svg|png|jpg|jpeg|gif|webp|ico)/;
+
+export async function middleware(request: NextRequest, event: NextFetchEvent) {
   const hostname = request.headers.get('host') || '';
   const pathname = request.nextUrl.pathname;
 
   console.log(`[Middleware] Incoming: ${hostname}${pathname}`);
 
   const parsed = parseHost(hostname);
+
+  // ============================================================
+  // STATIC SITES: previews have hosts of their own, and /api and images aren't Keystone's there.
+  // Normal sites answer those paths exactly as if this wasn't here.
+  // ============================================================
+  if (parsed.kind === 'published' && parsed.subdomain) {
+    const previewKey = previewKeyFrom(parsed.subdomain);
+    if (previewKey) return serveStatic(request, event, { preview: previewKey });
+    const skipped = SKIPPED_PATH.test(pathname);
+    if (rememberedStatic(parsed.subdomain) || ((skipped || pathname.startsWith('/api/')) && (await isStaticAddress(parsed.subdomain)))) {
+      return serveStatic(request, event, { address: parsed.subdomain });
+    }
+    if (skipped) return NextResponse.next();
+  }
+  // Only reachable through the rewrite above.
+  if (parsed.kind === 'app' && pathname.startsWith('/static-site/')) return new NextResponse('Not found', { status: 404 });
 
   // ============================================================
   // STEP 0: /favicon.ico — serve a distinct icon for the ops domain
@@ -247,6 +269,11 @@ export async function middleware(request: NextRequest) {
     // any rewrite so the user sees the canonical URL in the address bar.
     const foundSite: FoundSite = {};
     const redirect = await lookupSiteRedirect(request, { published_domain: subdomain }, pathname, foundSite);
+    // No normal site here: it may be a static one.
+    if (!foundSite.site && !redirect) {
+      const file = await resolveStatic({ address: subdomain }, staticPath(pathname));
+      if (file?.static) return serveStatic(request, event, { address: subdomain }, file);
+    }
     // Agent-built sites load their runtime from /ks/ (classic sites keep /ks/… as page paths).
     if (isV2Site(foundSite) && pathname.startsWith('/ks/')) return NextResponse.next();
     if (redirect) return redirect;
@@ -515,5 +542,14 @@ export const config = {
     // headers that clear the cookies, which races with (and can overwrite) the
     // new session cookies the callback just set.
     '/((?!_next/static|_next/image|assets|favicon.ico|auth/callback|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)).*)',
+    // The same paths on published addresses (all but _next), where a static site has files of its own there.
+    {
+      source: '/((?!_next/).*\\.(?:svg|png|jpg|jpeg|gif|webp|ico).*)',
+      has: [{ type: 'host', value: '(?:[a-z0-9-]+)\\.(?:staging\\.)?kswd\\.ca' }],
+    },
+    {
+      source: '/((?:assets|auth/callback).*)',
+      has: [{ type: 'host', value: '(?:[a-z0-9-]+)\\.(?:staging\\.)?kswd\\.ca' }],
+    },
   ],
 };

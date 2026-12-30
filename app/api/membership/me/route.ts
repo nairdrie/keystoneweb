@@ -4,12 +4,12 @@ import {
   verifyMemberTokenAny,
   hashToken,
   hashPassword,
-  MEMBER_COOKIE_NAME,
+  readMemberToken, clearMemberCookie,
 } from '@/lib/membership/auth';
 
 // Validate member token and return the member + session or null
 async function authenticateMember(request: NextRequest) {
-  const token = request.cookies.get(MEMBER_COOKIE_NAME)?.value;
+  const token = readMemberToken(request.cookies);
   if (!token) return null;
 
   const payload = await verifyMemberTokenAny(token);
@@ -179,7 +179,7 @@ export async function DELETE(request: NextRequest) {
       .eq('site_id', payload.siteId);
 
     const response = NextResponse.json({ success: true });
-    response.cookies.set(MEMBER_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+    clearMemberCookie(response);
 
     return response;
   } catch (error: any) {

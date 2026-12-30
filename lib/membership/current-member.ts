@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
-import { MEMBER_COOKIE_NAME, hashToken, verifyMemberTokenAny } from '@/lib/membership/auth';
+import { readMemberToken, hashToken, verifyMemberTokenAny } from '@/lib/membership/auth';
 import { createAdminClient } from '@/lib/db/supabase-admin';
 
 export interface CurrentMember {
@@ -45,11 +45,11 @@ export async function getCurrentMemberFromRequest(
   request: NextRequest,
   requiredSiteId?: string,
 ): Promise<CurrentMember | null> {
-  return resolveFromToken(request.cookies.get(MEMBER_COOKIE_NAME)?.value, requiredSiteId);
+  return resolveFromToken(readMemberToken(request.cookies), requiredSiteId);
 }
 
 /** Resolve the current member from next/headers cookies (server components). */
 export async function getCurrentMember(requiredSiteId?: string): Promise<CurrentMember | null> {
   const store = await cookies();
-  return resolveFromToken(store.get(MEMBER_COOKIE_NAME)?.value, requiredSiteId);
+  return resolveFromToken(readMemberToken(store), requiredSiteId);
 }

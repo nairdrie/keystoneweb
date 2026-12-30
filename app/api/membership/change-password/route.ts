@@ -5,13 +5,13 @@ import {
   hashToken,
   verifyPassword,
   hashPassword,
-  MEMBER_COOKIE_NAME,
+  readMemberToken,
 } from '@/lib/membership/auth';
 
 /** POST /api/membership/change-password — Verify current password then set new one */
 export async function POST(request: NextRequest) {
   try {
-    const token = request.cookies.get(MEMBER_COOKIE_NAME)?.value;
+    const token = readMemberToken(request.cookies);
     if (!token) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
     const payload = await verifyMemberTokenAny(token);

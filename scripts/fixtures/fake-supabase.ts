@@ -19,6 +19,8 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   printful_connections: ['site_id'],
   printful_product_links: ['product_id'],
   v2_chatbots: ['site_id'],
+  static_hosting_accounts: ['user_id'],
+  static_files: ['version_id', 'path'],
 };
 
 const DEFAULTS: Record<string, () => Row> = {
@@ -32,6 +34,11 @@ const DEFAULTS: Record<string, () => Row> = {
   booking_services: () => ({ is_archived: false, is_active: true, status: 'draft', sort_order: 0, currency: 'CAD' }),
   v2_chatbots: () => ({ enabled: true, name: null, welcome: null, suggestions: [], instructions: null, owner_edited: [] }),
   v2_chatbot_messages: () => ({ channel: 'site', unanswered: false, resolved_at: null, page_path: null }),
+  static_sites: () => ({ is_published: false, live_version_id: null, unlisted: false, usage_month: null, usage_bytes: 0 }),
+  static_versions: () => ({
+    status: 'uploading', label: null, error: null, notes: [], upload: null, processing_started_at: null, file_count: null, total_bytes: null,
+    preview_key: null, preview_expires_at: null, created_by: null, published_at: null,
+  }),
   oauth_codes: () => ({ used_at: null, resource: null }),
   oauth_refresh_tokens: () => ({ revoked_at: null }),
   blog_posts: () => ({ is_published: false, is_featured: false, is_archived: false, tags: [], published_at: null, excerpt: null, content: null, cover_image: null, author: null, sort_order: 0 }),
@@ -55,6 +62,8 @@ const UNIQUE: Record<string, string[][]> = {
   products: [['site_id', 'slug']],
   v2_sections: [['site_id', 'key']],
   api_tokens: [['token_hash']],
+  static_sites: [['address']],
+  static_versions: [['site_id', 'number']],
   ops_mail_filters: [['mailbox_user_id', 'query']],
   printful_orders: [['order_id']],
   printful_product_links: [['site_id', 'sync_product_id']],

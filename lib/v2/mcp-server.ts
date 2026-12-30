@@ -91,7 +91,7 @@ async function handleMessage(msg: RpcMessage, ctx: ToolContext) {
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} };
     case 'tools/list':
-      return { jsonrpc: '2.0', id, result: { tools: toolList(ctx.auth) } };
+      return { jsonrpc: '2.0', id, result: { tools: await toolList(ctx) } };
     case 'tools/call': {
       const name = String(msg.params?.name || '');
       const args = (msg.params?.arguments || {}) as Record<string, unknown>;

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { UserCircle, Ban, Unlock, CreditCard, ChevronDown, Mail, Puzzle, Wrench } from 'lucide-react';
+import { UserCircle, Ban, Unlock, CreditCard, ChevronDown, Mail, Puzzle, Wrench, FolderUp } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import MailComposerDialog from '@/app/ops/email/MailComposerDialog';
@@ -12,6 +12,7 @@ interface UserActionsProps {
   isBanned: boolean;
   currentPlan: string;
   phone: string | null;
+  staticHosting: boolean;
 }
 
 interface UserSiteRow {
@@ -23,7 +24,7 @@ interface UserSiteRow {
   custom_domain: string | null;
 }
 
-export default function UserActions({ userId, userEmail, isBanned, currentPlan, phone }: UserActionsProps) {
+export default function UserActions({ userId, userEmail, isBanned, currentPlan, phone, staticHosting }: UserActionsProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [showPlanMenu, setShowShowPlanMenu] = useState(false);
@@ -129,6 +130,25 @@ export default function UserActions({ userId, userEmail, isBanned, currentPlan, 
     }
   }
 
+  async function toggleStaticHosting() {
+    const question = staticHosting
+      ? `Turn off static hosting for ${userEmail}? Their static sites go offline at once.`
+      : `Turn on static hosting for ${userEmail}? They can then host any files on *.kswd.ca, and Keystone can't check encrypted ones.`;
+    if (!confirm(question)) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/ops/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ static_hosting: !staticHosting }),
+      });
+      if (res.ok) router.refresh();
+      else alert('Failed to update static hosting');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function changePlan(newPlan: string) {
     if (!confirm(`Change ${userEmail} to ${newPlan} plan?`)) return;
     setLoading(true);
@@ -163,6 +183,18 @@ export default function UserActions({ userId, userEmail, isBanned, currentPlan, 
           title="Manage Add-Ons"
         >
           <Puzzle className="w-4 h-4" />
+        </button>
+
+        {/* Static hosting */}
+        <button
+          onClick={toggleStaticHosting}
+          disabled={loading}
+          className={`p-1.5 rounded-md transition-colors disabled:opacity-50 ${
+            staticHosting ? 'bg-emerald-900/30 text-emerald-400 hover:bg-emerald-900/50' : 'bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700'
+          }`}
+          title={staticHosting ? 'Static hosting is on. Turn off' : 'Turn on static hosting'}
+        >
+          <FolderUp className="w-4 h-4" />
         </button>
 
         {/* Contact */}
