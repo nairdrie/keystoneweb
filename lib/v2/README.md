@@ -173,6 +173,55 @@ classic AI Builder limits (staff exempt; refunded if nothing happened). Env: `AI
 
 Try it locally without Supabase: `npx tsx scripts/dev-v2-archie.ts` (port 3200; prints the editor URL and a session cookie).
 
+## AI chatbot
+
+An assistant for a site's visitors, on any page an agent (or `add_chatbot`, or the owner in Admin → Chat) puts it.
+Code in `lib/v2/chat/`, browser side in `public/ks/chat.js`, tables in migration 103 (nothing is shared with the
+classic chat block and its `chat_*` tables).
+
+- **Markup**: `data-ks-chat` (contract in the guide, topic "chatbot"). Empty = Keystone's ready-made design in a shadow
+  root; with children = the agent's own design, which `chat.js` wires up; `ks.chat` for anything else. The compiler checks
+  that a custom design has the parts it needs. `markup.ts` decides which pages use it.
+- **Knowledge** (`knowledge.ts`): one text document built from the live release and live business data, about 120K
+  characters at most, plus the custom entries. It must only hold what a signed-out visitor can see: members-only pages and
+  sections, hidden sections, drafts, archived rows and stock counts are left out. Keep it deterministic: it is the cached
+  part of the prompt.
+- **Settings** (`settings.ts`): name, welcome, suggestions, instructions, on/off, knowledge entries. Live at once, not part
+  of releases. Owner-set values are protected from agents like page content. Public values are baked into the page config,
+  so they can take a minute (page cache) to show; "off" also stops `/api/v2/chat` immediately.
+- **Answers** (`answer.ts`, `POST /api/v2/chat`): streamed, model `CHATBOT_MODEL` (default Haiku), key `CHATBOT_API_KEY` or
+  `AI_BUILDER_API_KEY`. The model has no tools. It marks questions the knowledge doesn't cover; the mark is stripped and
+  the question shows up in Admin → Chat and `get_chatbot`.
+- **Limits** (`conversations.ts`): 8 a minute and 40 an hour per visitor; per site and month 1,000 (Basic) or 3,000 (Pro),
+  set with `CHATBOT_MONTHLY_BASIC` / `CHATBOT_MONTHLY_PRO`; at most a fifth of that in a day; 100 test questions a day.
+  Visitors are counted by a keyed hash of their IP address; the address isn't stored.
+- Previews show a sample answer (drafts run in an opaque origin and can't call the API).
+
+## Static sites
+
+Folders of ready-made files served byte for byte at `<address>.kswd.ca`, managed only through the MCP. Code in
+`lib/static/`, `app/static-site/` and `app/api/static-upload/`; tables, SQL functions and the private `static-sites` bucket
+in migration 104. They are **not** rows in `sites`, so the editor, admin, sitemap, custom domains and publishing never see
+them; only the address is shared (triggers keep the two kinds from taking each other's).
+
+- **Turning it on**: per account, Ops → Users → folder icon (or a row in `static_hosting_accounts`). Off means the tools
+  disappear and the account's static sites go offline at once. Nobody but the service role can write these tables.
+- **Requests**: `middleware.ts` → `serveStatic()` asks `static_resolve()` what the address serves *now* and rewrites to
+  `/static-site/<version>/<file>`, which streams from the bucket. Publishing changes one row. The CDN keeps files under the
+  version's URL, so a replaced version is never asked for again. `/api`, `/ks` and Keystone's own images don't exist on
+  these hosts. The extra `config.matcher` entries exist so images and `/assets` reach the middleware on `*.kswd.ca`.
+- **Uploads**: the zip goes to storage in 16 MB parts (our functions take 4.5 MB at most), then `lib/static/zip.ts` checks
+  and unpacks it in memory: paths, links, sizes (declared and real), checksums. A version never changes once it is ready.
+- **Isolation**: their code runs on its own `*.kswd.ca` origin and is never served from `keystoneweb.ca`, where the login
+  cookies are. Previews get an origin each (`ksp-<key>.kswd.ca`). Service workers are refused: one would outlive a
+  rollback. An address is never given to another account. Member sessions use a `__Host-` cookie, which other `kswd.ca`
+  sites can't plant.
+- **Traffic**: each site pauses at `STATIC_MONTHLY_GB` (default 5) per calendar month, so one site can't use up the
+  hosting plan everyone shares.
+- **Before offering this to customers**: get `kswd.ca` on the Public Suffix List, move the files to storage with free
+  egress, and have a way to receive and act on abuse reports. Keystone can't scan these files.
+- Tests: `scripts/verify-static-sites.ts` (in `test:v2`) and `npm run test:static:e2e` (400 files, real browser).
+
 ## "Powered by Keystone" (required on every site)
 
 Enforced by the platform, so it holds for external MCP agents, Archie and our team alike:

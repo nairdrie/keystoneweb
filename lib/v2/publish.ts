@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 import type { Actor, SiteBundle } from './types';
 import { opPublishRelease, OpError } from './ops';
 import { loadDraftBundle, loadRelease, loadSiteRow, type Db } from './store';
+import { isStaticSiteAddress } from '@/lib/static/store';
 
 export interface V2PublishResult {
   releaseId: string;
@@ -141,7 +142,7 @@ export async function resolveSubdomain(db: Db, siteId: string, requested?: strin
   for (let n = 0; n < 50; n++) {
     const candidate = n === 0 ? base : `${base}-${n + 1}`;
     const { data } = await db.from('sites').select('id').eq('published_domain', candidate).neq('id', siteId).maybeSingle();
-    if (!data) return candidate;
+    if (!data && !(await isStaticSiteAddress(db, candidate))) return candidate;
     if (requested && n === 0) throw new OpError(`Subdomain "${candidate}" is taken`, 409);
   }
   throw new OpError('Could not find a free subdomain', 409);

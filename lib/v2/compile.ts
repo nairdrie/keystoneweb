@@ -68,7 +68,7 @@ export function compileSection(html: string): CompiledSection {
   return { fields: scope.fields, defaults: scope.defaults, issues, stats };
 }
 
-const NOT_CHECKED_FOR_REPEATS = '[data-ks-list],[data-ks-collection],[data-ks-nav],[data-ks-static],form';
+const NOT_CHECKED_FOR_REPEATS = '[data-ks-list],[data-ks-collection],[data-ks-nav],[data-ks-static],[data-ks-chat],form';
 /** Form rows and groups that hold their own lists (mega menus) aren't simple repeated items. */
 const NOT_A_REPEATED_ITEM = 'input,select,textarea,button,[data-ks-list],[data-ks-collection],[data-ks-nav]';
 
@@ -170,6 +170,13 @@ function walk(node: AnyNode, scope: Scope, ctx: Ctx, covered: boolean): void {
     return;
   }
 
+  if ('data-ks-chat' in attrs) checkChat(el, attrs, ctx);
+  // Chat parts the runtime fills: whatever is written there is a sample.
+  if (!covered && CHAT_FILLED.some((a) => a in attrs)) {
+    for (const child of el.children) walk(child, scope, ctx, true);
+    return;
+  }
+
   if ('data-ks-nav' in attrs) {
     if (!ctx.$(el).find('a').length && tag !== 'a') {
       ctx.issues.push({
@@ -232,6 +239,49 @@ function walk(node: AnyNode, scope: Scope, ctx: Ctx, covered: boolean): void {
   }
 
   for (const child of el.children) walk(child, scope, ctx, covered);
+}
+
+const CHAT_FILLED = ['data-ks-chat-log', 'data-ks-chat-suggestions', 'data-ks-chat-typing', 'data-ks-chat-message'];
+const CHAT_PARTS = new Set(['toggle', 'open', 'close', 'reset', 'panel', 'log', 'message', 'text', 'form', 'typing', 'suggestions', 'suggestion', 'position']);
+
+/** A chatbot drawn by the agent needs the parts Keystone fills in; an empty one gets the ready-made design. */
+function checkChat(el: Element, attrs: Record<string, string>, ctx: Ctx): void {
+  const $el = ctx.$(el);
+  const kind = attrs['data-ks-chat'].trim();
+  const issue = (message: string, fix?: string, level: 'error' | 'warning' = 'error') =>
+    ctx.issues.push({ level, rule: 'chat', message, snippet: snippetOf(ctx.$, el), ...(fix ? { fix } : {}) });
+
+  if (!['', 'bubble', 'inline', 'headless'].includes(kind)) issue(`Unknown data-ks-chat="${kind}". Use bubble (or no value), inline or headless.`);
+  if ($el.find('[data-ks-chat]').length) issue('A data-ks-chat can\'t contain another data-ks-chat.');
+  $el.find('*').add(el).each((_, node) => {
+    for (const name of Object.keys((node as Element).attribs || {})) {
+      const part = /^data-ks-chat-(.+)$/.exec(name)?.[1];
+      if (part && !CHAT_PARTS.has(part)) issue(`Unknown chat part ${name}. Available: ${[...CHAT_PARTS].map((p) => `data-ks-chat-${p}`).join(', ')}.`);
+    }
+  });
+
+  const custom = $el.children().length > 0;
+  if (!custom || kind === 'headless') return;
+  const form = $el.find('form[data-ks-chat-form]');
+  const log = $el.find('[data-ks-chat-log]');
+  if (!form.length) issue('This chat has no <form data-ks-chat-form>, so visitors can\'t ask anything.', 'Add <form data-ks-chat-form> with an <input name="message"> or <textarea name="message"> and a submit button. For Keystone\'s ready-made design, leave the element empty.');
+  else if (!form.find('[name="message"]').length) issue('The chat form needs a field with name="message".', 'Add <input name="message"> or <textarea name="message">.');
+  if (!log.length) issue('This chat has no data-ks-chat-log, so messages have nowhere to appear.', 'Add an element with data-ks-chat-log holding one sample message per side: data-ks-chat-message="assistant" and data-ks-chat-message="user".');
+  else {
+    for (const side of ['assistant', 'user']) {
+      const message = log.find(`[data-ks-chat-message="${side}"]`).first();
+      if (!message.length) issue(`The chat log has no sample ${side} message to use as the template.`, `Add an element with data-ks-chat-message="${side}" inside data-ks-chat-log, with data-ks-chat-text where the words go.`);
+      else if (message.is('p,span') || message.find('p[data-ks-chat-text],span[data-ks-chat-text]').length) {
+        if (side === 'assistant') issue('Answers can contain lists, which don\'t belong inside a <p> or <span>.', 'Put data-ks-chat-text on a <div>.', 'warning');
+      }
+    }
+  }
+  if ($el.find('[data-ks-chat-toggle]').length && !$el.find('[data-ks-chat-panel]').length) {
+    issue('data-ks-chat-toggle has no data-ks-chat-panel to open.', 'Put data-ks-chat-panel (with hidden) on the part that opens and closes.');
+  }
+  if ($el.find('[data-ks-chat-panel]').length && !$el.find('[data-ks-chat-toggle]').length) {
+    issue('data-ks-chat-panel opens and closes with a data-ks-chat-toggle button, and there is none.', 'Add <button type="button" data-ks-chat-toggle>, or drop data-ks-chat-panel for a chat that is always open.');
+  }
 }
 
 /** Returns true if the walker should descend into the element's children. */

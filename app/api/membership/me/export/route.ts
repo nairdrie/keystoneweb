@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { verifyMemberTokenAny, hashToken, MEMBER_COOKIE_NAME } from '@/lib/membership/auth';
+import { verifyMemberTokenAny, hashToken, readMemberToken } from '@/lib/membership/auth';
 
 /** GET /api/membership/me/export — GDPR data export */
 export async function GET(request: NextRequest) {
   try {
-    const token = request.cookies.get(MEMBER_COOKIE_NAME)?.value;
+    const token = readMemberToken(request.cookies);
     if (!token) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }

@@ -295,7 +295,7 @@ export function collectionsIn(htmls: string[]): Set<CollectionKind> {
 }
 
 /** Platform features a v2 site uses, from its markup (for admin tabs, header cart, etc.). */
-export function featuresIn(htmls: string[]): { ecommerce: boolean; booking: boolean; blog: boolean; membership?: boolean } {
+export function featuresIn(htmls: string[]): { ecommerce: boolean; booking: boolean; blog: boolean; membership?: boolean; chat?: boolean } {
   const all = htmls.join('\n');
   const membership = /data-ks-show\s*=\s*["'](members|guests)["']|data-ks-member-field|data-ks-action\s*=\s*["'](signin|signup|account|signout)["']|href\s*=\s*["']\/(signin|signup|member)\b/.test(all);
   return {

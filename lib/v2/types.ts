@@ -150,6 +150,15 @@ export interface SiteBundle {
   ownerEdited: string[];
   /** stored revision per field: "instanceId/fieldId" → rev (absent = template default) */
   contentRev?: Record<string, number>;
+  /** The site's chatbot as visitors see it. Added when rendering (lib/v2/chat); never stored in a draft or release. */
+  chat?: ChatbotPublic;
+}
+
+export interface ChatbotPublic {
+  enabled: boolean;
+  name: string;
+  welcome: string;
+  suggestions: string[];
 }
 
 export type RenderMode = 'published' | 'edit' | 'preview';

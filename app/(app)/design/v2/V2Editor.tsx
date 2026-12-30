@@ -532,6 +532,10 @@ export default function V2Editor({ siteId }: { siteId: string }) {
           void actions.listOp(d.instance, d.path, d.op, d.index, d.to);
           break;
         case 'global':
+          if (String(d.binding).startsWith('@chat')) {
+            toast('This is your AI chatbot. Change what it says and knows in Admin → Chat.');
+            break;
+          }
           if (phone) {
             setSheet(d.binding === '@site.logo' ? { tab: 'brand' } : { tab: 'business', focus: BUSINESS_FIELD[d.binding] });
             break;

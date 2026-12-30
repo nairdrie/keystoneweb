@@ -26,6 +26,7 @@ import { scopeCss, sectionScopeSelector } from './css-scope';
 import { escapeHtml, safeHref, safeSrc, safeTokenValue, sanitizeInline, sanitizeRich, toPlainText } from './sanitize';
 import { SCRIPT_HOST_ALLOWLIST } from './policy';
 import { textStylesFor } from './text-styles';
+import { CHAT_SCRIPT, CHAT_STATE_CSS, chromeUsesChat, defaultChat, pageUsesChat } from './chat/markup';
 import { postPath, type ArticleMeta, type CollectionData, type CollectionItem, type CollectionKind } from './collections';
 
 const STATIC_TAGS = new Set(['svg', 'select', 'option', 'textarea', 'noscript', 'template', 'canvas', 'video', 'audio', 'iframe', 'math']);
@@ -177,6 +178,8 @@ export function renderInstance(
   const values = instanceValues(section, bundle.content[instance.id]);
   const ctx: FillCtx = { $, mode, globals: globalsFor(bundle), bundle, page, collections, attribution, defaults: schema.defaults as Record<string, unknown> };
 
+  // Chatbot turned off: visitors see neither the chat nor buttons that would open it.
+  if (mode !== 'edit' && bundle.chat?.enabled === false) $('[data-ks-chat],[data-ks-chat-open],[data-ks-chat-toggle],[data-ks-chat-suggestion]').remove();
   fillScope($.root().contents(), values, schema.fields, '', ctx);
   if (mode === 'published') stripEditorAttributes($);
 
@@ -526,6 +529,12 @@ function fillGlobal($el: Cheerio<Element>, tag: string, binding: string, ctx: Fi
     case '@site.year':
       $el.text(String(new Date().getFullYear()));
       break;
+    case '@chat.name':
+    case '@chat.welcome': {
+      const chat = ctx.bundle.chat || defaultChat(ctx.bundle);
+      setText(binding === '@chat.name' ? chat.name : chat.welcome);
+      break;
+    }
   }
   if (ctx.mode === 'edit') $el.attr('data-ks-g', binding);
 }
@@ -538,6 +547,7 @@ function stripEditorAttributes($: CheerioAPI) {
       if (name.startsWith('data-ks-form') || name === 'data-ks-action' || name.startsWith('data-ks-action-')) continue;
       if (name === 'data-ks-product' || name === 'data-ks-service' || name === 'data-ks-cart-count') continue;
       if (name === 'data-ks-show' || name === 'data-ks-member-field' || name === 'data-ks-package') continue; // runtime.js member state
+      if (name.startsWith('data-ks-chat')) continue; // chat.js wires these up
       if (name.startsWith('data-ks-attribution')) continue; // runtime.js checks it stays visible
       delete el.attribs[name];
     }
@@ -692,6 +702,7 @@ export function renderPage(bundle: SiteBundle, page: PageRecord | null, options:
   }
 
   const assetBase = options.assetBase || '';
+  const chat = pageUsesChat(bundle, page) ? chatConfig(bundle) : null;
   const config = {
     siteId: bundle.site.id,
     pageId: page?.id || null,
@@ -699,6 +710,7 @@ export function renderPage(bundle: SiteBundle, page: PageRecord | null, options:
     editorOrigin: options.editorOrigin || null,
     version: options.version || 'draft',
     ...(options.viewAs ? { viewAs: options.viewAs } : {}),
+    ...(chat ? { chat } : {}),
   };
 
   const head = [
@@ -716,6 +728,7 @@ export function renderPage(bundle: SiteBundle, page: PageRecord | null, options:
     favicon ? `<link rel="icon" href="${escapeHtml(safeSrc(favicon) || favicon)}">` : '',
     mode !== 'published' || page?.access ? '<meta name="robots" content="noindex, nofollow">' : '',
     mode !== 'edit' ? `<style>${MEMBER_STATE_CSS}</style>` : '',
+    chat && mode !== 'edit' ? `<style>${CHAT_STATE_CSS}</style>` : '',
     fontsHref ? `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${escapeHtml(fontsHref)}">` : '',
     css ? `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>` : '',
     jsonLd,
@@ -733,8 +746,9 @@ ${body}
 </main>
 ${footerWithAttribution}
 ${modules.join('\n')}
-<script src="${assetBase}/ks/runtime.js?v=5" defer></script>
-${mode === 'edit' ? `<script src="${assetBase}/ks/editor.js?v=10" defer></script>` : ''}
+${chat ? `<script src="${assetBase}${CHAT_SCRIPT}" defer></script>
+` : ''}<script src="${assetBase}/ks/runtime.js?v=6" defer></script>
+${mode === 'edit' ? `<script src="${assetBase}/ks/editor.js?v=11" defer></script>` : ''}
 </body>
 </html>`;
 
@@ -847,6 +861,11 @@ export function platformPalette(theme: ThemeRecord): { primary: string; secondar
   };
 }
 
+/** What chat.js needs: the public settings, and the site's own colour for the ready-made design. */
+function chatConfig(bundle: SiteBundle) {
+  return { ...(bundle.chat || defaultChat(bundle)), accent: platformPalette(bundle.theme).primary };
+}
+
 export interface RenderedChrome {
   /** fonts + token/global/header/footer CSS for <head> */
   head: string;
@@ -881,12 +900,14 @@ export function renderChrome(bundle: SiteBundle, options: { siteUrl?: string; co
     (theme.global_js || '').trim() ? moduleTag('@global', theme.global_js) : '',
     ...used.map((s) => ((s.js || '').trim() ? moduleTag(s.key, s.js) : '')),
   ].filter(Boolean);
-  const config = JSON.stringify({ siteId: bundle.site.id, pageId: null, mode: 'published', editorOrigin: null, version: 'flow' });
+  const chat = chromeUsesChat(bundle) ? chatConfig(bundle) : null;
+  const config = JSON.stringify({ siteId: bundle.site.id, pageId: null, mode: 'published', editorOrigin: null, version: 'flow', ...(chat ? { chat } : {}) });
   return {
     head: [
       fontsHref ? `<link rel="stylesheet" href="${escapeHtml(fontsHref)}">` : '',
       css ? `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>` : '',
       `<style>${MEMBER_STATE_CSS}</style>`,
+      chat ? `<style>${CHAT_STATE_CSS}</style>` : '',
     ].filter(Boolean).join('\n'),
     header,
     footer,

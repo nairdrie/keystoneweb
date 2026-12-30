@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/db/supabase-server';
+import { createAdminClient } from '@/lib/db/supabase-admin';
+import { isStaticSiteAddress } from '@/lib/static/store';
 
 /**
  * GET /api/domains/check-availability?subdomain=something-unique&baseDomain=kswd.ca
@@ -60,6 +62,16 @@ export async function GET(request: NextRequest) {
           message: 'Currently active — this is your domain.',
         });
       }
+      return NextResponse.json({
+        available: false,
+        subdomain,
+        fullDomain,
+        message: 'This subdomain is already taken. Choose another.',
+      });
+    }
+
+    // Static sites have a table of their own, but share the addresses.
+    if (await isStaticSiteAddress(createAdminClient(), subdomain)) {
       return NextResponse.json({
         available: false,
         subdomain,

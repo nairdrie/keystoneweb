@@ -6,6 +6,7 @@ import {
   Sparkles, Send, User, X, Bot, CheckCircle2, AlertCircle,
 } from 'lucide-react';
 import { useAdminContext } from '../admin-context';
+import V2ChatbotAdmin from './V2ChatbotAdmin';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -43,7 +44,29 @@ const DEFAULT_SETTINGS: ChatSettings = {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+/** Agent-built (v2) sites have their own chatbot; classic sites keep the chat block's settings. */
 export default function ChatSupportAdminPage() {
+  const { siteId } = useAdminContext();
+  const [engine, setEngine] = useState<{ siteId: string; engine: string } | null>(null);
+  useEffect(() => {
+    if (!siteId) return;
+    fetch(`/api/v2/engine?siteId=${siteId}`, { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setEngine({ siteId, engine: data?.engine || 'blocks_v1' }))
+      .catch(() => setEngine({ siteId, engine: 'blocks_v1' }));
+  }, [siteId]);
+
+  if (!siteId || engine?.siteId !== siteId) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <Loader2 className="w-6 h-6 text-slate-400 animate-spin" />
+      </div>
+    );
+  }
+  return engine.engine === 'sections_v2' ? <V2ChatbotAdmin key={siteId} siteId={siteId} /> : <ClassicChatSupport />;
+}
+
+function ClassicChatSupport() {
   const { siteId, siteBlockTypes, palette, isProUser } = useAdminContext();
 
   const [settings, setSettings] = useState<ChatSettings>(DEFAULT_SETTINGS);

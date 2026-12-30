@@ -372,6 +372,8 @@
     var global = e.target.closest ? e.target.closest('[data-ks-g]') : null;
 
     if (editing && field === editing) return; // clicks inside the active editor
+    // A chat window opens and closes here too, so the owner can reach what's in it.
+    if (e.target.closest && e.target.closest('[data-ks-chat-toggle],[data-ks-chat-close]')) document.dispatchEvent(new Event('ks:chat-edit-toggle'));
     // Never navigate or submit while editing.
     if (link || (e.target.closest && e.target.closest('button,[type=submit]'))) e.preventDefault();
 
@@ -787,6 +789,7 @@
     if (wasEditing && !isText && !pointing) return;
 
     if (!pointing) {
+      if (t.closest('[data-ks-chat-toggle],[data-ks-chat-close]')) document.dispatchEvent(new Event('ks:chat-edit-toggle'));
       var ghost = t.closest('[data-ks-l] > [data-ks-ghost]');
       if (ghost) {
         post({ type: 'list', op: 'add', instance: instanceOf(ghost), path: ghost.parentElement.getAttribute('data-ks-l'), index: 0 });
