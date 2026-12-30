@@ -63,6 +63,7 @@ const UNIQUE: Record<string, string[][]> = {
   v2_sections: [['site_id', 'key']],
   api_tokens: [['token_hash']],
   static_sites: [['address']],
+  preview_links: [['code'], ['site_id']],
   static_versions: [['site_id', 'number']],
   ops_mail_filters: [['mailbox_user_id', 'query']],
   printful_orders: [['order_id']],

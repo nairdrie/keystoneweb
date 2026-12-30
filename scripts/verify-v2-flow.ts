@@ -19,6 +19,7 @@ async function main() {
   const { loadDraftBundle, loadRelease, loadSiteRow } = await import('../lib/v2/store');
   const { renderPage, findPageByPath } = await import('../lib/v2/render');
   const { verifyDraftToken, inspectDraftToken, createDraftToken } = await import('../lib/v2/preview-token');
+  const { findPreviewLink, previewName, previewUrl } = await import('../lib/previews/links');
   const { draftLinkExtendedUntil, extendDraftLink } = await import('../lib/v2/draft-link-extensions');
   const { duplicateSite } = await import('../lib/sites/duplicate');
   const { fetchCollections, collectionsIn, pageSectionHtmls } = await import('../lib/v2/collections');
@@ -185,7 +186,7 @@ async function main() {
       business: { phone: '+1 905-555-0199', email: 'hello@northline.ca', city: 'Oakville', region: 'ON', hours: ['Mo-Fr 08:00-17:00'] },
     });
     siteId = created.site_id;
-    assert.match(created.preview_url, /\/v2r\/draft\//);
+    assert.match(created.preview_url, /^https:\/\/keystoneweb\.ca\/preview\/northline-roofing\/[a-z0-9]{8}$/);
     const site = await loadSiteRow(db as never, siteId);
     assert.equal(site?.engine, 'sections_v2');
     assert.equal(site?.user_id, OWNER);
@@ -449,11 +450,45 @@ async function main() {
     assert.equal((await getV2PublishStatus(db as never, siteId)).hasUnpublishedChanges, false);
   });
 
-  await step('preview links are signed and scoped to the site', async () => {
-    const p = await ok(tokens['owner-agent'], 'preview', { site_id: siteId, path: '/contact' });
-    const token = p.preview_url.match(/\/v2r\/draft\/([^/]+)\/contact$/)[1];
-    const claims = await verifyDraftToken(token);
-    assert.deepEqual(claims, { siteId, mode: 'preview' });
+  await step('every tool gives the same short preview link, good for 30 days', async () => {
+    const link = db.table('preview_links').find((r) => r.site_id === siteId)!;
+    const url = `https://keystoneweb.ca/preview/northline-roofing/${link.code}`;
+    assert.match(String(link.code), /^[a-z0-9]{8}$/);
+    assert.equal((await ok(tokens['owner-agent'], 'preview', { site_id: siteId })).preview_url, url);
+    assert.equal((await ok(tokens['owner-agent'], 'preview', { site_id: siteId, path: '/contact' })).preview_url, `${url}/contact`);
+    assert.equal((await ok(tokens['owner-agent'], 'get_site', { site_id: siteId })).preview_url, url);
+    assert.equal(db.table('preview_links').filter((r) => r.site_id === siteId).length, 1);
+    assert.equal((await tool(tokens.other, 'preview', { site_id: siteId })).isError, true, "not for someone else's site");
+
+    // It finds the site by its code alone, until it runs out. Asking again renews it.
+    const days = () => (Date.parse(String(link.expires_at)) - Date.now()) / 86_400_000;
+    assert.ok(days() > 29.9 && days() <= 30);
+    assert.deepEqual(await findPreviewLink(db as never, String(link.code).toUpperCase()), { code: link.code, siteId, expired: false });
+    assert.equal(await findPreviewLink(db as never, 'zzzzzzzz'), null);
+    assert.equal(await findPreviewLink(db as never, "x' or 1"), null);
+    link.expires_at = new Date(Date.now() - 1000).toISOString();
+    assert.equal((await findPreviewLink(db as never, String(link.code)))?.expired, true);
+    assert.equal((await ok(tokens['owner-agent'], 'preview', { site_id: siteId })).preview_url, url);
+    assert.ok(days() > 29.9);
+  });
+
+  await step('preview links: names, two requests at once, and before the migration', async () => {
+    assert.deepEqual(['Mike the Mechanic', "Mike's Café & Grill", '  ---  ', '修理'].map(previewName), ['mike-the-mechanic', 'mikes-cafe-grill', 'website', 'website']);
+    const twin = await ok(tokens['owner-agent'], 'create_site', { name: 'Twin' });
+    db.tables.preview_links = db.table('preview_links').filter((r) => r.site_id !== twin.site_id);
+    const urls = await Promise.all([1, 2, 3].map(() => previewUrl(db as never, twin.site_id)));
+    assert.equal(new Set(urls).size, 1);
+
+    const from = db.from.bind(db);
+    db.from = ((name: string) => {
+      if (name !== 'preview_links') return from(name);
+      const failed = { data: null, error: { code: '42P01', message: 'relation does not exist' } };
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => failed }) }) };
+    }) as never;
+    const long = await previewUrl(db as never, twin.site_id, '/about');
+    db.from = from;
+    const token = long.match(/^https:\/\/keystoneweb\.ca\/v2r\/draft\/([^/]+)\/about$/)![1];
+    assert.deepEqual(await verifyDraftToken(token), { siteId: twin.site_id, mode: 'preview' });
     assert.equal(await verifyDraftToken(token.slice(0, -2) + 'xx'), null);
   });
 

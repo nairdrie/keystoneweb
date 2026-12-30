@@ -24,6 +24,7 @@ import { getOpsAdminEmailList } from '@/lib/ops/access';
 import { parseAddress } from '@/lib/ops/mail/addresses';
 import { textToHtml } from '@/lib/ops/mail/html';
 import { sendOpsMail } from '@/lib/ops/mail/send';
+import { previewUrl as sitePreviewUrl } from '@/lib/previews/links';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -357,7 +358,7 @@ async function buildDecisionContext(
     .limit(1)
     .maybeSingle();
 
-  const previewUrl = generation?.site_id ? `${APP_BASE_URL}/preview?siteId=${generation.site_id}` : null;
+  const previewUrl = generation?.site_id ? await sitePreviewUrl(db, generation.site_id) : null;
 
   const [{ data: contactEvents }, { data: autopilotEvents }] = await Promise.all([
     db.from('lead_contact_events')

@@ -35,10 +35,14 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const name = String(body.name || '').trim().slice(0, 60) || 'Agent token';
   const requested: string[] = Array.isArray(body.scopes) ? body.scopes : ['sites:read', 'sites:write'];
-  const scopes = requested.filter((s) => (TOKEN_SCOPES as readonly string[]).includes(s));
+  let scopes = requested.filter((s) => (TOKEN_SCOPES as readonly string[]).includes(s));
   if (!scopes.includes('sites:read')) scopes.unshift('sites:read');
 
   const db = createAdminClient();
+  if (scopes.includes('ops:mail')) {
+    const { data: profile } = await db.from('users').select('is_admin').eq('id', user.id).maybeSingle();
+    if (!profile?.is_admin) scopes = scopes.filter((s) => s !== 'ops:mail');
+  }
   const { count } = await db.from('api_tokens').select('id', { count: 'exact', head: true }).eq('user_id', user.id).is('revoked_at', null);
   if ((count ?? 0) >= 20) return NextResponse.json({ error: 'You have 20 active tokens. Revoke one first.' }, { status: 400 });
 

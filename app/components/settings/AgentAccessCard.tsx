@@ -101,7 +101,7 @@ export default function AgentAccessCard() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-slate-900">{app.name}</p>
                     <p className="text-xs text-slate-500">
-                      {app.scopes.includes('sites:publish') ? 'Can edit and publish' : 'Can edit drafts'} · connected {new Date(app.last_connected).toLocaleDateString()}
+                      {app.scopes.includes('sites:publish') ? 'Can edit and publish' : 'Can edit drafts'}{app.scopes.includes('ops:mail') ? ', can use Keystone email' : ''} · connected {new Date(app.last_connected).toLocaleDateString()}
                     </p>
                   </div>
                   <button

@@ -6,7 +6,8 @@
 import { createHash, randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export const TOKEN_SCOPES = ['sites:read', 'sites:write', 'sites:publish'] as const;
+/** ops:mail (send and read Keystone's own email) only ever works for admins: see the tools' staffOnly. */
+export const TOKEN_SCOPES = ['sites:read', 'sites:write', 'sites:publish', 'ops:mail'] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';

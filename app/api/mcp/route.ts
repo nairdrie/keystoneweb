@@ -6,7 +6,7 @@
  *
  * Protocol handling lives in lib/v2/mcp-server.ts.
  */
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { createAdminClient } from '@/lib/db/supabase-admin';
 import { handleMcpHttp, unauthorizedResult } from '@/lib/v2/mcp-server';
 import { requestOrigin } from '@/lib/v2/oauth';
@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
     payload,
     request.headers.get('x-keystone-token'),
     requestOrigin(request),
+    (work) => after(work),
   );
   if (result.body === null) return new NextResponse(null, { status: result.status, headers: result.headers });
   return NextResponse.json(result.body, { status: result.status, headers: result.headers });

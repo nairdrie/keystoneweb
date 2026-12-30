@@ -795,7 +795,7 @@ export default function V2Editor({ siteId }: { siteId: string }) {
           onAskTeam={() => { closeArchie(); setShowRequest(true); }}
         />
       )}
-      {showShare && <SharePreviewModal siteId={siteId} appUrl={state.appUrl} page={page} onClose={() => setShowShare(false)} />}
+      {showShare && <SharePreviewModal siteId={siteId} page={page} onClose={() => setShowShare(false)} />}
       {showRequest && (
         <ChangeRequestModal
           siteId={siteId}

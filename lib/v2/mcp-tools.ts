@@ -42,6 +42,8 @@ import { articleTemplate, postIndexPage } from './articles';
 import { listPrintfulProducts, storeReadiness, upsertProducts } from './store-setup';
 import { opAddChatbot, opAskChatbot, opGetChatbot } from './chat/ops';
 import { CHAT_LIMITS, opConfigureChatbot, type ChatbotInput } from './chat/settings';
+import { PREVIEW_LINK_DAYS, previewUrl } from '@/lib/previews/links';
+import { MAIL_TOOLS } from '@/lib/ops/mail/mcp-tools';
 import { STATIC_TOOLS } from '@/lib/static/tools';
 import { staticHostingEnabled } from '@/lib/static/store';
 import { opConfigureMembership, opGetMembership, opUpsertMembershipPackages, type MembershipSettingsInput, type PackageInput } from './membership';
@@ -51,6 +53,8 @@ type Json = Record<string, unknown>;
 export interface ToolContext {
   db: Db;
   auth: TokenIdentity;
+  /** Run something after the answer has gone out. Absent when nothing outlives the call. */
+  defer?: (work: () => Promise<void>) => void;
 }
 
 export interface ToolDef {
@@ -67,8 +71,6 @@ export interface ToolDef {
   inputSchema: Json;
   run: (args: Json, ctx: ToolContext) => Promise<unknown>;
 }
-
-const PREVIEW_TTL = 7 * 24 * 3600;
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -93,8 +95,8 @@ async function siteContext(args: Json, ctx: ToolContext, opts: { requireV2?: boo
   return { site, ops };
 }
 
-async function withPreview<T extends object>(siteId: string, result: T, path = '/') {
-  return { ...result, preview_url: await draftUrl(APP_URL, siteId, 'preview', PREVIEW_TTL, path) };
+async function withPreview<T extends object>(ctx: ToolContext, siteId: string, result: T, path = '/') {
+  return { ...result, preview_url: await previewUrl(ctx.db, siteId, path) };
 }
 
 const tokenSchema = {
@@ -177,7 +179,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: { type: 'object', properties: { ...siteIdProp, include_code: { type: 'boolean' } }, required: ['site_id'] },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opGetSite(ops, { includeCode: !!args.include_code }));
+      return withPreview(ctx, ops.siteId, await opGetSite(ops, { includeCode: !!args.include_code }));
     },
   },
   {
@@ -223,7 +225,7 @@ export const TOOLS: ToolDef[] = [
       if (args.lead_id) {
         await ctx.db.from('lead_site_generations').insert({ lead_id: String(args.lead_id), site_id: created.siteId, status: 'generating' }).then(() => {}, () => {});
       }
-      return withPreview(created.siteId, { site_id: created.siteId, next: 'Read get_guide, then set_theme, put_section (header/footer) and set_layout.' });
+      return withPreview(ctx, created.siteId, { site_id: created.siteId, next: 'Read get_guide, then set_theme, put_section (header/footer) and set_layout.' });
     },
   },
   {
@@ -287,7 +289,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opSetTheme(ops, args as never));
+      return withPreview(ctx, ops.siteId, await opSetTheme(ops, args as never));
     },
   },
   {
@@ -310,7 +312,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opPutSection(ops, args as never));
+      return withPreview(ctx, ops.siteId, await opPutSection(ops, args as never));
     },
   },
   {
@@ -342,7 +344,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opSetLayout(ops, args as never));
+      return withPreview(ctx, ops.siteId, await opSetLayout(ops, args as never));
     },
   },
   {
@@ -401,7 +403,7 @@ export const TOOLS: ToolDef[] = [
         ...(args.template !== undefined ? { template: args.template === 'post' ? 'post' : null } : {}),
         ...(args.access !== undefined ? { access: args.access && typeof args.access === 'object' ? args.access : null } : {}),
       };
-      return withPreview(ops.siteId, await opPutPage(ops, input as never, { force: !!args.force }), slug === 'home' ? '/' : `/${slug}`);
+      return withPreview(ctx, ops.siteId, await opPutPage(ops, input as never, { force: !!args.force }), slug === 'home' ? '/' : `/${slug}`);
     },
   },
   {
@@ -455,7 +457,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opSetContent(ops, args.changes as never, { force: !!args.force }));
+      return withPreview(ctx, ops.siteId, await opSetContent(ops, args.changes as never, { force: !!args.force }));
     },
   },
   {
@@ -611,14 +613,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'preview',
     title: 'Get a preview link',
-    description: 'A signed link to the current draft (scripts run, forms are inert). Open it at desktop and ~390px mobile width to review your work.',
+    description: `The site's preview link, short enough to send to a client: anyone who has it sees the current draft without an account (scripts run, forms are inert). It is the same link every time and works for ${PREVIEW_LINK_DAYS} days from the last time you asked for it. Every write returns it as preview_url. Open it at desktop and ~390px mobile width to review your work.`,
     scope: 'sites:read',
     readOnly: true,
-    inputSchema: { type: 'object', properties: { ...siteIdProp, path: str('Page path, e.g. "/" or "/about"'), hours: { type: 'number', description: 'Link lifetime (default 168)' } }, required: ['site_id'] },
+    inputSchema: { type: 'object', properties: { ...siteIdProp, path: str('Page path, e.g. "/" or "/about"') }, required: ['site_id'] },
     run: async (args, ctx) => {
-      const { ops } = await siteContext(args, ctx);
-      const hours = Math.max(1, Math.min(24 * 30, Number(args.hours) || 168));
-      return { preview_url: await draftUrl(APP_URL, ops.siteId, 'preview', hours * 3600, String(args.path || '/')) };
+      const { site } = await siteContext(args, ctx);
+      return { preview_url: await previewUrl(ctx.db, site, String(args.path || '/')) };
     },
   },
   {
@@ -1021,7 +1022,7 @@ export const TOOLS: ToolDef[] = [
     },
     run: async (args, ctx) => {
       const { ops } = await siteContext(args, ctx);
-      return withPreview(ops.siteId, await opAddChatbot(ops, args as { style?: string; pages?: string[]; position?: string }));
+      return withPreview(ctx, ops.siteId, await opAddChatbot(ops, args as { style?: string; pages?: string[]; position?: string }));
     },
   },
   {
@@ -1101,14 +1102,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'request_approval',
     title: 'Ask the owner to approve',
-    description: 'Email the site owner a 7-day preview link and a link to the editor so they can review and publish.',
+    description: 'Email the site owner the preview link and a link to the editor so they can review and publish.',
     scope: 'sites:write',
     inputSchema: { type: 'object', properties: { ...siteIdProp, message: str('Short note to the owner.') }, required: ['site_id'] },
     run: async (args, ctx) => {
       const { site, ops } = await siteContext(args, ctx);
       const { data: owner } = await ctx.db.from('users').select('email').eq('id', site.user_id).maybeSingle();
       if (!owner?.email) throw new OpError('The site owner has no email address', 400);
-      const preview = await draftUrl(APP_URL, ops.siteId, 'preview', PREVIEW_TTL);
+      const preview = await previewUrl(ctx.db, site);
       const editor = `${APP_URL}/design?siteId=${ops.siteId}`;
       const note = args.message ? `<p>${escapeHtml(String(args.message)).slice(0, 2000)}</p>` : '';
       const sent = await sendComposedEmail({
@@ -1160,7 +1161,7 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-const ALL_TOOLS: ToolDef[] = [...TOOLS, ...STATIC_TOOLS];
+const ALL_TOOLS: ToolDef[] = [...TOOLS, ...MAIL_TOOLS, ...STATIC_TOOLS];
 
 export async function toolList({ db, auth }: ToolContext) {
   const staticHosting = await staticHostingEnabled(db, auth.userId);
@@ -1176,7 +1177,13 @@ export async function toolList({ db, auth }: ToolContext) {
 export async function callTool(name: string, args: Json, ctx: ToolContext): Promise<{ result?: unknown; error?: string; details?: unknown }> {
   const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool || (tool.staffOnly && !ctx.auth.isStaff)) return { error: `Unknown tool "${name}"` };
-  if (!ctx.auth.scopes.includes(tool.scope)) return { error: `This token lacks the ${tool.scope} scope` };
+  if (!ctx.auth.scopes.includes(tool.scope)) {
+    return {
+      error: tool.scope === 'ops:mail'
+        ? 'This connection may not use Keystone email yet. Ask your user to disconnect Keystone in their AI app, connect it again, and tick "Also allow Keystone email".'
+        : `This token lacks the ${tool.scope} scope`,
+    };
+  }
   try {
     if (tool.feature && !(await staticHostingEnabled(ctx.db, ctx.auth.userId))) {
       return { error: 'Static hosting is not turned on for this account. Keystone turns it on per account.' };

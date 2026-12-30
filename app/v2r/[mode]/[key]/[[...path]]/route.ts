@@ -3,7 +3,8 @@
  *
  *   /v2r/pub/<siteId>/<path>    published release — reached via the middleware
  *                               rewrite for *.kswd.ca and custom domains
- *   /v2r/draft/<token>/<path>   signed draft link (editor canvas / previews)
+ *   /v2r/draft/<token>/<path>   signed draft link (editor canvas, screenshots, and previews
+ *                               shared before /preview/<name>/<code> existed)
  *
  * An expired preview link shows the site owner an "Extend for another week"
  * button (POST to the same URL); other visitors just see that it has expired.
@@ -14,83 +15,18 @@
  */
 import { NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/db/supabase-admin';
-import { APP_URL, parseHost } from '@/lib/env/domain';
+import { parseHost } from '@/lib/env/domain';
 import { ALLOWED_SCRIPT_HOSTS_FOR_CSP } from '@/lib/v2/render';
-import { loadDraftBundle, loadRelease, loadSiteRow, siteMetaFromRow } from '@/lib/v2/store';
+import { loadRelease, loadSiteRow, siteMetaFromRow } from '@/lib/v2/store';
 import { ENGINE_V2 } from '@/lib/v2/types';
 import { inspectDraftToken, type DraftTokenCheck } from '@/lib/v2/preview-token';
 import { draftLinkExtendedUntil, extendDraftLink } from '@/lib/v2/draft-link-extensions';
-import { escapeHtml } from '@/lib/v2/sanitize';
-import { requireSiteAccess, SiteAccessDeniedError } from '@/lib/auth/site-access';
+import { SANDBOX_CSP, draftResponse, expiredPage, expiredViewer, htmlResponse, isSameOriginPost, notFound } from '@/lib/v2/draft-response';
 import { renderSitePath } from '@/lib/v2/articles';
 import { readMemberToken } from '@/lib/membership/auth';
 import { resolveMemberVisitor } from '@/lib/membership/access';
 
 export const dynamic = 'force-dynamic';
-
-const SANDBOX_CSP = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
-
-function htmlResponse(body: string, status: number, headers: Record<string, string>) {
-  return new Response(body, {
-    status,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...headers },
-  });
-}
-
-function notFound(message = 'Not found') {
-  return htmlResponse(`<!doctype html><title>${message}</title><p style="font:16px system-ui;padding:3rem;text-align:center">${message}</p>`, 404, { 'Cache-Control': 'no-store' });
-}
-
-type ExpiredViewer = 'owner' | 'signed-out' | 'other';
-
-/** Who is looking at an expired link: only the site's owner (or staff managing it) may extend it. */
-async function expiredViewer(request: NextRequest, siteId: string): Promise<{ viewer: ExpiredViewer; userId?: string }> {
-  try {
-    const access = await requireSiteAccess(siteId, request);
-    return { viewer: 'owner', userId: access.user.id };
-  } catch (e) {
-    if (e instanceof SiteAccessDeniedError && e.status === 401) return { viewer: 'signed-out' };
-    return { viewer: 'other' };
-  }
-}
-
-function expiredPage(opts: { siteTitle: string; viewer: ExpiredViewer; selfUrl: string; error?: string }) {
-  const { siteTitle, viewer, selfUrl, error } = opts;
-  const url = escapeHtml(selfUrl);
-  let action: string;
-  if (viewer === 'owner') {
-    action = `<p>You own this site, so you can keep this link working for another week. Anyone you've already sent it to can use the same link again.</p>
-      ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
-      <form method="post" action="${url}"><button type="submit">Extend for another week</button></form>`;
-  } else if (viewer === 'signed-out') {
-    action = `<p>Ask the site owner for a new link.</p>
-      <p class="muted">Own this site? <a href="/signin?returnTo=${escapeHtml(encodeURIComponent(selfUrl))}">Sign in</a> to extend this link for another week.</p>`;
-  } else {
-    action = `<p>Ask the site owner for a new link.</p>`;
-  }
-  const body = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>Preview link expired</title>
-<style>
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:1.5rem;box-sizing:border-box}
-  main{max-width:28rem;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:2rem;text-align:center;box-shadow:0 1px 3px rgba(15,23,42,.06)}
-  h1{font-size:1.25rem;margin:0 0 .25rem}
-  .site{color:#64748b;margin:0 0 1.25rem;font-size:.95rem}
-  p{margin:0 0 1rem}
-  .muted{color:#64748b;font-size:.9rem}
-  .err{color:#b91c1c;font-size:.9rem}
-  a{color:#2563eb}
-  button{appearance:none;border:0;border-radius:8px;background:#0f172a;color:#fff;font:600 1rem system-ui,sans-serif;padding:.75rem 1.25rem;cursor:pointer;width:100%}
-  button:hover{background:#1e293b}
-</style></head>
-<body><main>
-  <h1>This preview link has expired</h1>
-  <p class="site">${escapeHtml(siteTitle)}</p>
-  ${action}
-</main></body></html>`;
-  return htmlResponse(body, 410, { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow' });
-}
 
 /** A correctly signed preview token whose own expiry passed, but which the owner extended. */
 async function isExtended(db: ReturnType<typeof createAdminClient>, key: string, check: DraftTokenCheck): Promise<boolean> {
@@ -152,28 +88,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return expiredPage({
         siteTitle: siteMetaFromRow(site).title,
         viewer,
+        period: 'another week',
         selfUrl: `${request.nextUrl.pathname}${request.nextUrl.search}`,
       });
     }
-    const claims = { siteId: check.siteId, mode: check.mode };
-    const bundle = await loadDraftBundle(db, claims.siteId);
-    if (!bundle) return notFound();
-    const appOrigin = new URL(APP_URL).origin;
-    const requestOrigin = request.nextUrl.origin;
-    const view = request.nextUrl.searchParams.get('ks_view');
-    const rendered = await renderSitePath(db, bundle, claims.siteId, pathname, {
-      mode: claims.mode,
-      // Preview what members (or signed-out visitors) see on members-only pages.
-      viewAs: claims.mode === 'preview' && (view === 'member' || view === 'guest') ? view : undefined,
-      linkBase: `/v2r/draft/${key}`,
-      editorOrigin: claims.mode === 'edit' ? requestOrigin || appOrigin : undefined,
-      version: 'draft',
-    });
-    return htmlResponse(rendered.html, rendered.status, {
-      'Cache-Control': 'private, no-store',
-      'X-Robots-Tag': 'noindex, nofollow',
-      'Content-Security-Policy': `${SANDBOX_CSP}; frame-ancestors 'self' ${appOrigin}`,
-    });
+    return draftResponse(request, db, { siteId: check.siteId, mode: check.mode, pathname, linkBase: `/v2r/draft/${key}` });
   }
 
   return notFound();
@@ -184,12 +103,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { mode, key } = await params;
   if (mode !== 'draft') return notFound();
 
-  // Same-origin form posts only (the session cookie is SameSite=Lax as well).
-  const origin = request.headers.get('origin');
-  const sameOrigin = origin
-    ? origin === request.nextUrl.origin || origin === new URL(APP_URL).origin
-    : request.headers.get('sec-fetch-site') === 'same-origin';
-  if (!sameOrigin) return htmlResponse('Forbidden', 403, { 'Cache-Control': 'no-store' });
+  if (!isSameOriginPost(request)) return htmlResponse('Forbidden', 403, { 'Cache-Control': 'no-store' });
 
   const check = await inspectDraftToken(key);
   if (!check || check.mode !== 'preview') return notFound('This preview link is not valid.');
@@ -201,7 +115,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const selfUrl = `${request.nextUrl.pathname}${request.nextUrl.search}`;
   const { viewer, userId } = await expiredViewer(request, check.siteId);
   if (viewer !== 'owner' || !userId) {
-    return expiredPage({ siteTitle: siteMetaFromRow(site).title, viewer, selfUrl });
+    return expiredPage({ siteTitle: siteMetaFromRow(site).title, viewer, selfUrl, period: 'another week' });
   }
 
   try {
@@ -212,6 +126,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       siteTitle: siteMetaFromRow(site).title,
       viewer,
       selfUrl,
+      period: 'another week',
       error: "Couldn't extend the link. Please try again.",
     });
   }

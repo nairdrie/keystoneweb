@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ChevronDown, ChevronLeft, RotateCcw, RotateCw, Pencil, Sparkles, Settings, Trash2, Share2, Copy, Check as CheckIcon, History, Paintbrush, LayoutDashboard, X, HelpCircle, BookOpen, Eye, EyeOff, Image as ImageIcon, Tablet, Smartphone, Monitor, Layout, LayoutTemplate, Loader2, Rocket } from 'lucide-react';
 import SiteSwitcherMenu from '@/app/components/SiteSwitcherMenu';
+import { usePreviewLink } from '@/app/components/usePreviewLink';
 import { useAuth } from '@/lib/auth/context';
 import { hasPaidAccess } from '@/lib/subscription/access';
 import KeystoneLogo from './KeystoneLogo';
@@ -322,6 +323,7 @@ export default function FloatingToolbar({
   const [showWalkthrough, setShowWalkthrough] = useState(false);
   const [walkthroughStep, setWalkthroughStep] = useState(0);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const previewLink = usePreviewLink(showPreviewModal ? currentSiteId : null);
   const [previewLinkCopied, setPreviewLinkCopied] = useState(false);
   const walkthroughPanelStateRef = useRef<boolean | null>(null);
   const walkthroughOpenSectionsRef = useRef<string[] | null>(null);
@@ -2557,29 +2559,29 @@ export default function FloatingToolbar({
               </button>
             </div>
             <p className="text-sm text-slate-500 mb-6">
-              Share this link so stakeholders can view your site draft before you publish. No account required to view.
+              Share this link so stakeholders can view your site draft before you publish. No account required to view. It works for 30 days; opening this window again renews it.
             </p>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-4">
               <span className="text-xs text-slate-600 truncate flex-1 font-mono select-all">
-                {typeof window !== 'undefined' ? `${window.location.origin}/preview?siteId=${currentSiteId}` : `/preview?siteId=${currentSiteId}`}
+                {previewLink.failed ? "Couldn't get the link. Close this window and try again." : previewLink.url || 'Getting your link…'}
               </span>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  const url = `${window.location.origin}/preview?siteId=${currentSiteId}`;
-                  navigator.clipboard.writeText(url).then(() => {
+                  navigator.clipboard.writeText(previewLink.url).then(() => {
                     setPreviewLinkCopied(true);
                     setTimeout(() => setPreviewLinkCopied(false), 2000);
                   });
                 }}
-                className="flex-1 flex items-center justify-center gap-2 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm rounded-lg transition-colors"
+                disabled={!previewLink.url}
+                className="flex-1 flex items-center justify-center gap-2 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-sm rounded-lg transition-colors"
               >
                 {previewLinkCopied ? <CheckIcon className="w-4 h-4 text-green-600" /> : <Share2 className="w-4 h-4" />}
                 {previewLinkCopied ? 'Copied!' : 'Copy Link'}
               </button>
               <a
-                href={`/preview?siteId=${currentSiteId}`}
+                href={previewLink.url || undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 flex items-center justify-center gap-2 py-2 text-white font-semibold text-sm rounded-lg transition-colors hover:brightness-110"
