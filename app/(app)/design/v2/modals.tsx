@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, History, ImageIcon, Link2, List, Loader2, MessageSquare, Plus, RotateCcw, Search, Share2, Upload, X } from 'lucide-react';
 import ArchieAIIcon from '@/app/components/ArchieAIIcon';
-import { editorOp, type InstanceContent, type PageInfo } from './api';
+import { editorOp, pagePath, type InstanceContent, type PageInfo } from './api';
+import { usePreviewLink } from '@/app/components/usePreviewLink';
 import { ContentForm, type PanelActions } from './panels';
 import { Sheet, usePhoneUi } from './mobile-ui';
 import { shrinkImage } from './shrink-image';
@@ -428,16 +429,12 @@ export function SectionContentModal({ name, content, actions, openItem, onClose 
 
 // ── Share draft preview ──────────────────────────────────────────────────────
 
-/**
- * /preview?siteId=… never expires: each visit redirects to a fresh signed
- * /v2r/draft link (app/preview/page.tsx), so the shared URL keeps working.
- */
-export function SharePreviewModal({ siteId, appUrl, page, onClose }: { siteId: string; appUrl: string; page: PageInfo; onClose: () => void }) {
+/** The site's short preview link (lib/previews/links.ts): the same one the MCP and emails use. */
+export function SharePreviewModal({ siteId, page, onClose }: { siteId: string; page: PageInfo; onClose: () => void }) {
   const canLinkPage = page.slug !== 'home' && page.template !== 'post';
   const [scope, setScope] = useState<'page' | 'site'>(canLinkPage ? 'page' : 'site');
   const [copied, setCopied] = useState(false);
-  const origin = (appUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/$/, '');
-  const url = `${origin}/preview?siteId=${encodeURIComponent(siteId)}${scope === 'page' ? `&pageId=${encodeURIComponent(page.id)}` : ''}`;
+  const { url, failed } = usePreviewLink(siteId, scope === 'page' ? pagePath(page.slug) : '/');
 
   const copy = async () => {
     try {
@@ -453,6 +450,7 @@ export function SharePreviewModal({ siteId, appUrl, page, onClose }: { siteId: s
     <Modal title="Share a preview" icon={<Share2 className="h-4 w-4 text-slate-500" />} onClose={onClose}>
       <p className="mb-4 text-sm text-slate-500">
         Anyone with this link can see your latest changes before you publish. They don&apos;t need an account, and the link always shows the current draft.
+        It works for 30 days; opening this window again renews it.
       </p>
       {canLinkPage && (
         <div className="mb-3 flex gap-1 rounded-lg bg-slate-100 p-1 text-sm font-medium">
@@ -466,16 +464,16 @@ export function SharePreviewModal({ siteId, appUrl, page, onClose }: { siteId: s
       )}
       <input
         readOnly
-        value={url}
+        value={failed ? "Couldn't get the link. Close this window and try again." : url || 'Getting your link…'}
         onFocus={(e) => e.currentTarget.select()}
         className="mb-4 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-600"
         aria-label="Preview link"
       />
       <div className="flex gap-2">
-        <button onClick={() => void copy()} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200">
+        <button onClick={() => void copy()} disabled={!url} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50">
           {copied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />} {copied ? 'Copied!' : 'Copy link'}
         </button>
-        <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500">
+        <a href={url || undefined} target="_blank" rel="noopener noreferrer" className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500">
           <ExternalLink className="h-4 w-4" /> Open preview
         </a>
       </div>

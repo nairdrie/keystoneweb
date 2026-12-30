@@ -45,7 +45,7 @@ export function unauthorizedResult(origin?: string): McpHttpResult {
   };
 }
 
-export async function handleMcpHttp(db: Db, authorization: string | null, payload: unknown, keystoneToken?: string | null, origin?: string): Promise<McpHttpResult> {
+export async function handleMcpHttp(db: Db, authorization: string | null, payload: unknown, keystoneToken?: string | null, origin?: string, defer?: ToolContext['defer']): Promise<McpHttpResult> {
   const header = authorization || '';
   // Authorization: Bearer <token>, or X-Keystone-Token: <token> for clients
   // that reserve the Authorization header for their own OAuth flow.
@@ -57,7 +57,7 @@ export async function handleMcpHttp(db: Db, authorization: string | null, payloa
   const batch = Array.isArray(payload);
   const messages = (batch ? payload : [payload]) as RpcMessage[];
   const responses: unknown[] = [];
-  const ctx: ToolContext = { db, auth };
+  const ctx: ToolContext = { db, auth, defer };
 
   for (const msg of messages) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {

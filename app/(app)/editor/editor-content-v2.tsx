@@ -3,8 +3,9 @@
 import { useState, useEffect, Suspense, createElement, useRef, useMemo, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { Save, Smartphone, Monitor, Play, Loader2, Undo, Redo, ChevronDown, Plus } from 'lucide-react';
+import { Save, Smartphone, Monitor, Play, Loader2, Undo, Redo, ChevronDown } from 'lucide-react';
 import FloatingToolbar from '@/app/components/FloatingToolbar';
+import SiteSwitcherMenu from '@/app/components/SiteSwitcherMenu';
 import { EditorProvider, BlockData, NavItem } from '@/lib/editor-context';
 import { getTemplateComponent } from '@/app/templates/registry';
 import { getTemplateMetadata } from '@/lib/db/template-queries';
@@ -203,27 +204,7 @@ export default function EditorContent({ publicSiteData, isPublicView = false, is
   const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
 
   // Site switcher (lives in the red editor banner — used to swap between user's sites)
-  const [userSites, setUserSites] = useState<Array<{ id: string; siteSlug?: string; isPublished?: boolean }>>([]);
   const [showSiteSwitcher, setShowSiteSwitcher] = useState(false);
-  const siteSwitcherRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!showSiteSwitcher) return;
-    const onDoc = (e: MouseEvent) => {
-      if (siteSwitcherRef.current && !siteSwitcherRef.current.contains(e.target as Node)) {
-        setShowSiteSwitcher(false);
-      }
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [showSiteSwitcher]);
-  useEffect(() => {
-    fetch('/api/user/sites', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        if (d?.sites) setUserSites(d.sites.map((s: any) => ({ ...s, isPublished: s.isPublished ?? false })));
-      })
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     const handleBlockInspectorState = (event: Event) => {
@@ -1753,7 +1734,7 @@ export default function EditorContent({ publicSiteData, isPublicView = false, is
             </button>
 
             {/* Site name + switcher dropdown */}
-            <div ref={siteSwitcherRef} className="relative min-w-0">
+            <div data-site-switcher className="relative min-w-0">
               <button
                 onClick={() => setShowSiteSwitcher(v => !v)}
                 className="flex items-center gap-1.5 max-w-[200px] sm:max-w-[260px] px-2 py-1 rounded-md text-white hover:bg-white/10 transition-colors"
@@ -1763,49 +1744,13 @@ export default function EditorContent({ publicSiteData, isPublicView = false, is
                 <ChevronDown className={`w-3.5 h-3.5 shrink-0 opacity-80 transition-transform ${showSiteSwitcher ? 'rotate-180' : ''}`} />
               </button>
               {showSiteSwitcher && (
-                <div className="absolute left-0 top-full mt-1 bg-white rounded-xl shadow-2xl border border-slate-200 z-[2000] animate-in fade-in slide-in-from-top-2 w-64">
-                  <div className="max-h-64 overflow-y-auto p-2 space-y-1">
-                    {userSites.length > 0 ? (
-                      <>
-                        <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Your Sites</div>
-                        {userSites.map(s => {
-                          const isActive = siteId === s.id;
-                          const label = s.siteSlug || `Site ${s.id.slice(0, 8)}`;
-                          return (
-                            <button
-                              key={s.id}
-                              onClick={() => {
-                                setShowSiteSwitcher(false);
-                                if (!isActive) {
-                                  requestNavigation(() => router.push(`/editor?siteId=${s.id}`));
-                                }
-                              }}
-                              className={`w-full text-left px-3 py-2 rounded-lg transition-colors text-xs flex items-center gap-2 ${
-                                isActive ? 'bg-red-50 text-red-900 font-bold' : 'text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              <span
-                                className={`shrink-0 w-1.5 h-1.5 rounded-full ${s.isPublished ? 'bg-green-500' : 'bg-slate-300'}`}
-                                title={s.isPublished ? 'Live' : 'Draft'}
-                              />
-                              <span className="truncate flex-1">{label}</span>
-                            </button>
-                          );
-                        })}
-                        <div className="h-px bg-slate-100 my-1 mx-1" />
-                      </>
-                    ) : (
-                      <div className="px-3 py-3 text-xs text-slate-500 text-center">No other sites</div>
-                    )}
-                    <button
-                      onClick={() => { setShowSiteSwitcher(false); router.push('/onboarding'); }}
-                      className="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 text-red-600 hover:bg-red-50 font-bold"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Create New Site
-                    </button>
-                  </div>
-                </div>
+                <SiteSwitcherMenu
+                  currentSiteId={siteId}
+                  // /design, not /editor: it opens the right editor for the site picked.
+                  onSelect={(id) => requestNavigation(() => router.push(`/design?siteId=${id}`))}
+                  onCreate={() => requestNavigation(() => router.push('/onboarding'))}
+                  onClose={() => setShowSiteSwitcher(false)}
+                />
               )}
             </div>
 

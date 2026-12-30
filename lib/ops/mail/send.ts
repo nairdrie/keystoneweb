@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { resend } from '@/lib/email/resend';
 import { buildMessageId, buildReferencesHeader, normalizeMessageId } from '@/lib/email/threading';
-import { MAX_RECIPIENTS, dedupeAddresses, formatAddress } from './addresses';
+import { MAX_RECIPIENTS, dedupeAddresses, formatAddress, isSharedAddress } from './addresses';
 import { loadOutgoingFiles, type OutgoingFile } from './attachments';
 import { buildOutgoingBody, htmlToText, referencedInlineFiles, snippetOf } from './html';
 import { isUuid, type AdminDb } from './identity';
@@ -152,7 +152,8 @@ export async function sendOpsMail(db: AdminDb, input: SendMailInput): Promise<Se
   const { error: saveError } = await db.from('support_requests').insert({
     id,
     thread_id: root ? rootId : null,
-    mailbox_user_id: root ? root.mailbox_user_id : sender.userId,
+    // Answers to a shared address go to the team inbox, so what they answer has to be there too.
+    mailbox_user_id: root ? root.mailbox_user_id : isSharedAddress(sender.email) ? null : sender.userId,
     sent_by_user_id: sender.userId,
     direction: 'outbound',
     from_email: from.email,

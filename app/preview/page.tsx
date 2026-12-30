@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/db/supabase-admin';
 import { redirect } from 'next/navigation';
 import { getSiteEngine } from '@/lib/v2/store';
 import { ENGINE_V2 } from '@/lib/v2/types';
-import { draftUrl } from '@/lib/v2/preview-token';
+import { previewUrl } from '@/lib/previews/links';
 import EditorContent from '@/app/(app)/editor/editor-content-v2';
 import { getTemplateComponent } from '@/app/templates/registry';
 import { getTemplateMetadata } from '@/lib/db/template-queries';
@@ -71,7 +71,7 @@ export default async function PreviewPage({
         const { data: v2Page } = await engineDb.from('pages').select('slug').eq('id', pageId).eq('site_id', siteId).maybeSingle();
         if (v2Page?.slug && v2Page.slug !== 'home') path = `/${v2Page.slug}`;
       }
-      redirect(await draftUrl('', siteId, 'preview', 7 * 24 * 3600, path));
+      redirect(await previewUrl(engineDb, siteId, path, ''));
     }
   }
 

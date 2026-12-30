@@ -30,10 +30,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.redirect(redirectWith(req.redirectUri, { error: 'access_denied', state: req.state, iss }), 303);
   }
 
-  const scopes = new Set<TokenScope>(req.scopes.filter((s) => s !== 'sites:publish'));
+  const scopes = new Set<TokenScope>(req.scopes.filter((s) => s !== 'sites:publish' && s !== 'ops:mail'));
   scopes.add('sites:read');
   scopes.add('sites:write');
   if (form.get('allow_publish')) scopes.add('sites:publish');
+  if (form.get('allow_mail')) {
+    const { data: profile } = await db.from('users').select('is_admin').eq('id', user.id).maybeSingle();
+    if (profile?.is_admin) scopes.add('ops:mail');
+  }
   const code = await createAuthorizationCode(db, req, user.id, [...scopes]);
   return NextResponse.redirect(redirectWith(req.redirectUri, { code, state: req.state, iss }), 303);
 }

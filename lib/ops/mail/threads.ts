@@ -80,10 +80,13 @@ export interface ThreadRef {
  * finds, or those of `ids` that are really there. Not one page, the whole set.
  */
 export async function findThreads(
-  db: AdminDb, me: Reader, view: { folder: ThreadFolder; mailbox: MailboxView; search?: string | null; ids?: string[] },
+  db: AdminDb, me: Reader, view: { folder: ThreadFolder; mailbox: MailboxView; search?: string | null; ids?: string[]; unreadOnly?: boolean },
 ): Promise<ThreadRef[]> {
-  const { folder, mailbox, search, ids } = view;
-  const threads = () => threadsIn(db, me, folder, mailbox, 'id, last_message_at');
+  const { folder, mailbox, search, ids, unreadOnly } = view;
+  const threads = () => {
+    const query = threadsIn(db, me, folder, mailbox, 'id, last_message_at');
+    return unreadOnly ? query.eq('is_read', false) : query;
+  };
   const byId = async (wanted: string[]) => (await inChunks(wanted, (chunk) =>
     readAll<ThreadRef>((from, to) => threads().in('id', chunk).order('id').range(from, to)))).flat();
 

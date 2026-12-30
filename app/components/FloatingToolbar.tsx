@@ -3,7 +3,9 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronDown, ChevronLeft, Plus, RotateCcw, RotateCw, Pencil, Sparkles, Settings, Trash2, Share2, Copy, Check as CheckIcon, History, Paintbrush, LayoutDashboard, X, HelpCircle, BookOpen, Eye, EyeOff, Image as ImageIcon, Tablet, Smartphone, Monitor, Layout, LayoutTemplate, Loader2, Rocket } from 'lucide-react';
+import { ChevronDown, ChevronLeft, RotateCcw, RotateCw, Pencil, Sparkles, Settings, Trash2, Share2, Copy, Check as CheckIcon, History, Paintbrush, LayoutDashboard, X, HelpCircle, BookOpen, Eye, EyeOff, Image as ImageIcon, Tablet, Smartphone, Monitor, Layout, LayoutTemplate, Loader2, Rocket } from 'lucide-react';
+import SiteSwitcherMenu from '@/app/components/SiteSwitcherMenu';
+import { usePreviewLink } from '@/app/components/usePreviewLink';
 import { useAuth } from '@/lib/auth/context';
 import { hasPaidAccess } from '@/lib/subscription/access';
 import KeystoneLogo from './KeystoneLogo';
@@ -50,17 +52,6 @@ type PaletteColorType = 'primary' | 'secondary' | 'accent';
 type CustomColorChangeOptions = {
   commit?: boolean;
 };
-
-interface Site {
-  id: string;
-  siteSlug?: string;
-  selectedTemplateId: string;
-  businessType: string;
-  category: string;
-  createdAt: string;
-  updatedAt: string;
-  isPublished?: boolean;
-}
 
 interface FloatingToolbarProps {
   siteTitle: string;
@@ -253,8 +244,6 @@ export default function FloatingToolbar({
   const freeAiPromptsLeft = aiRemaining?.total;
   const freeAiBadgeLabel = getFreeAiBadgeLabel(aiRemaining);
 
-  const [userSites, setUserSites] = useState<Site[]>([]);
-  const [loadingSites, setLoadingSites] = useState(false);
   const [publishLimitInfo, setPublishLimitInfo] = useState<{ plan: string; limit: number } | null>(null);
   const [showChanges, setShowChanges] = useState(false);
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -334,6 +323,7 @@ export default function FloatingToolbar({
   const [showWalkthrough, setShowWalkthrough] = useState(false);
   const [walkthroughStep, setWalkthroughStep] = useState(0);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const previewLink = usePreviewLink(showPreviewModal ? currentSiteId : null);
   const [previewLinkCopied, setPreviewLinkCopied] = useState(false);
   const walkthroughPanelStateRef = useRef<boolean | null>(null);
   const walkthroughOpenSectionsRef = useRef<string[] | null>(null);
@@ -663,26 +653,21 @@ export default function FloatingToolbar({
     }
   }, [designerSteps, isLargeScreen, isOpen, onOpenChange, showWalkthrough, walkthroughStep]);
 
-  useEffect(() => {
-    if (!isOpen || !user) return;
-
-    const fetchSites = async () => {
-      try {
-        setLoadingSites(true);
-        const res = await fetch('/api/user/sites', { credentials: 'include' });
-        if (res.ok) {
-          const { sites } = await res.json();
-          setUserSites(sites.map((s: any) => ({ ...s, isPublished: s.isPublished || false })));
-        }
-      } catch (error) {
-        console.error('Failed to fetch user sites:', error);
-      } finally {
-        setLoadingSites(false);
-      }
-    };
-
-    fetchSites();
-  }, [isOpen, user]);
+  function leaveEditor(dest: string) {
+    if (changes.length === 0) {
+      router.push(dest);
+      return;
+    }
+    setAlertConfig({
+      isOpen: true,
+      title: 'Unsaved Changes',
+      message: 'You have unsaved changes that will be lost if you leave. Are you sure?',
+      type: 'warning',
+      onConfirm: () => router.push(dest),
+      confirmLabel: 'Leave',
+      cancelLabel: 'Stay',
+    });
+  }
 
   const handleSave = () => {
     if (!user) {
@@ -1012,7 +997,7 @@ export default function FloatingToolbar({
       <div data-rail-hide="true" className="shrink-0 px-4 py-3 border-b border-slate-200 bg-slate-50 space-y-3" style={{ overflow: 'visible' }}>
 
         {/* Currently Editing + Rename + Site Switcher */}
-        <div style={{ overflow: 'visible' }}>
+        <div data-site-switcher style={{ overflow: 'visible' }}>
           <div className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between">
             <div className="min-w-0 flex-1">
               {isRenamingSite ? (
@@ -1078,73 +1063,14 @@ export default function FloatingToolbar({
           {/* Site Switcher Dropdown */}
           {user && showSiteSwitcher && (
             <div className="relative">
-              <div className="absolute left-0 right-0 mt-2 bg-white rounded-xl shadow-2xl border border-slate-200 z-[9999] animate-in fade-in slide-in-from-top-2">
-                <div className="max-h-60 overflow-y-auto outline-none p-2 space-y-1">
-                  {userSites.length > 0 ? (
-                    <>
-                      <div className="px-3 py-1.5 text-xs font-bold text-slate-400 uppercase tracking-wider">Your Sites</div>
-                      {userSites.map((site) => (
-                        <div
-                          key={site.id}
-                          className={`w-full px-3 py-2.5 rounded-lg transition-all text-sm flex items-center gap-2 group ${currentSiteId === site.id
-                            ? 'bg-red-50 text-red-900 font-semibold border border-red-100'
-                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                        >
-                          <span className={`shrink-0 w-2 h-2 rounded-full ${site.isPublished ? 'bg-green-500' : 'bg-slate-300'}`} />
-                          <button
-                            onClick={() => {
-                              setShowSiteSwitcher(false);
-                              router.push(`/design?siteId=${site.id}`);
-                            }}
-                            className="truncate text-left flex-1"
-                          >
-                            {site.siteSlug || `Site ${site.id.slice(0, 8)}`}
-                          </button>
-                          {site.isPublished && currentSiteId !== site.id && (
-                            <button
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                if (!confirm('This will take your site offline. Visitors will no longer be able to access it.')) return;
-                                try {
-                                  const res = await fetch('/api/sites/unpublish', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ siteId: site.id }),
-                                  });
-                                  if (res.ok) {
-                                    setUserSites(prev => prev.map(s => s.id === site.id ? { ...s, isPublished: false } : s));
-                                  }
-                                } catch {}
-                              }}
-                              title="Unpublish site"
-                              className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-slate-200 transition-all"
-                            >
-                              <EyeOff className="w-3.5 h-3.5 text-slate-400" />
-                            </button>
-                          )}
-                          {currentSiteId === site.id && (
-                            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
-                          )}
-                        </div>
-                      ))}
-                      <div className="h-px bg-slate-100 my-2 mx-1" />
-                    </>
-                  ) : (
-                    <div className="px-3 py-4 text-sm text-slate-500 text-center">No other sites found</div>
-                  )}
-                  <button
-                    onClick={() => {
-                      setShowSiteSwitcher(false);
-                      router.push('/onboarding');
-                    }}
-                    className="w-full text-left px-3 py-2.5 rounded-lg transition-all text-sm flex items-center gap-2 text-red-600 hover:bg-red-50 font-medium mt-1"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Create New Site
-                  </button>
-                </div>
-              </div>
+              <SiteSwitcherMenu
+                currentSiteId={currentSiteId}
+                onSelect={(id) => leaveEditor(`/design?siteId=${id}`)}
+                onCreate={() => leaveEditor('/onboarding')}
+                onClose={() => setShowSiteSwitcher(false)}
+                allowUnpublish
+                className="left-0 right-0 mt-2"
+              />
             </div>
           )}
         </div>
@@ -2633,29 +2559,29 @@ export default function FloatingToolbar({
               </button>
             </div>
             <p className="text-sm text-slate-500 mb-6">
-              Share this link so stakeholders can view your site draft before you publish. No account required to view.
+              Share this link so stakeholders can view your site draft before you publish. No account required to view. It works for 30 days; opening this window again renews it.
             </p>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mb-4">
               <span className="text-xs text-slate-600 truncate flex-1 font-mono select-all">
-                {typeof window !== 'undefined' ? `${window.location.origin}/preview?siteId=${currentSiteId}` : `/preview?siteId=${currentSiteId}`}
+                {previewLink.failed ? "Couldn't get the link. Close this window and try again." : previewLink.url || 'Getting your link…'}
               </span>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  const url = `${window.location.origin}/preview?siteId=${currentSiteId}`;
-                  navigator.clipboard.writeText(url).then(() => {
+                  navigator.clipboard.writeText(previewLink.url).then(() => {
                     setPreviewLinkCopied(true);
                     setTimeout(() => setPreviewLinkCopied(false), 2000);
                   });
                 }}
-                className="flex-1 flex items-center justify-center gap-2 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm rounded-lg transition-colors"
+                disabled={!previewLink.url}
+                className="flex-1 flex items-center justify-center gap-2 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-sm rounded-lg transition-colors"
               >
                 {previewLinkCopied ? <CheckIcon className="w-4 h-4 text-green-600" /> : <Share2 className="w-4 h-4" />}
                 {previewLinkCopied ? 'Copied!' : 'Copy Link'}
               </button>
               <a
-                href={`/preview?siteId=${currentSiteId}`}
+                href={previewLink.url || undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 flex items-center justify-center gap-2 py-2 text-white font-semibold text-sm rounded-lg transition-colors hover:brightness-110"

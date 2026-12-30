@@ -292,7 +292,8 @@ const workflow = `# Workflow
    Wants a chatbot, an assistant or instant answers? add_chatbot takes one call; topic "chatbot" for your own design.
 7. validate → fix errors.
 8. publish (if your token has sites:publish and the owner has a plan) or request_approval to send the owner the preview.
-Every write returns issues and a preview link — read them before the next step.`;
+Every write returns issues and preview_url — read them before the next step. preview_url is the site's one short
+preview link: give your human that link, and use it as is when someone wants to show the site to a client.`;
 
 const membership = `# Membership (accounts, sign-in, members-only pages)
 

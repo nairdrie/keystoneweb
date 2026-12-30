@@ -146,7 +146,7 @@ export function PhoneHeader({
       )}
       {menu === 'sites' && (
         <Sheet title="Your sites" onClose={close}>
-          <SiteList siteId={siteId} title={siteTitle} onPick={(href) => { close(); onLeave(href); }} onClose={close} large />
+          <SiteList siteId={siteId} title={siteTitle} onPick={(href) => { close(); onLeave(href); }} onClose={close} />
         </Sheet>
       )}
     </>

@@ -34,6 +34,9 @@ async function main() {
   const { readMessage, mailboxFilter } = await import('../lib/ops/mail/identity');
   const { createAdminClient } = await import('../lib/db/supabase-admin');
   const { buildSignatureHtml } = await import('../lib/email/signature');
+  const { handleMcpHttp } = await import('../lib/v2/mcp-server');
+  const { hashToken } = await import('../lib/v2/api-tokens');
+  const { TEAM_SENDERS } = await import('../lib/ops/mail/mcp-tools');
   const { matchesSearch, searchFilter, spamFilterProblem } = await import('../lib/ops/mail/search');
   const { saveSpamFilter } = await import('../lib/ops/mail/spam-filters');
   const { changeThreads, findThreads, selectedThreads } = await import('../lib/ops/mail/threads');
@@ -475,6 +478,102 @@ async function main() {
     const [got] = await receive({ from: 'x@x.example', to: ['ada@keystoneweb.ca'], subject: 'Plain', text: 'SEO audit' });
     Object.defineProperty(supa.db.tables, 'ops_mail_filters', { configurable: true, writable: true, enumerable: true, value: filters });
     assert.equal(got.status, 'open');
+  });
+
+  // ── Over MCP ──────────────────────────────────────────────────────────────
+
+  const DEE = '44444444-4444-4444-8444-444444444444'; // not an admin
+  supa.db.table('users').push({ id: DEE, email: 'dee@home.example', is_admin: false });
+  const mcpToken = (user: string, scopes: string[]) => {
+    const token = `ks_pat_${randomUUID().replace(/-/g, '')}`;
+    supa.db.table('api_tokens').push({ id: randomUUID(), name: 'Claude', user_id: user, token_hash: hashToken(token), scopes, revoked_at: null, expires_at: null, last_used_at: new Date().toISOString() });
+    return token;
+  };
+  const rpc = async (token: string, method: string, params: object = {}) =>
+    ((await handleMcpHttp(db, `Bearer ${token}`, { jsonrpc: '2.0', id: 1, method, params }, null, undefined, () => {})).body as { result: Row }).result;
+  const call = async (token: string, name: string, args: object) => {
+    const result = await rpc(token, 'tools/call', { name, arguments: args });
+    return { failed: Boolean(result.isError), ...JSON.parse(result.content[0].text) } as Row;
+  };
+  const adaMcp = mcpToken(ADA, ['sites:read', 'ops:mail']);
+  const benMcp = mcpToken(BEN, ['sites:read', 'ops:mail']);
+  const NAMES = ['send_email', 'list_emails', 'read_email', 'update_email'];
+
+  await test('mcp: email tools are for admins who allowed them', async () => {
+    const listed = async (token: string) => (await rpc(token, 'tools/list')).tools.map((t: Row) => t.name).filter((n: string) => NAMES.includes(n));
+    assert.deepEqual(await listed(adaMcp), NAMES);
+    const dee = mcpToken(DEE, ['sites:read', 'sites:write', 'ops:mail']);
+    assert.deepEqual(await listed(dee), []);
+    const before = mail.sent.length;
+    for (const name of NAMES) assert.match((await call(dee, name, { to: 'x@x.example', subject: 'x', body: 'x' })).error, /Unknown tool/);
+    const old = mcpToken(ADA, ['sites:read', 'sites:write', 'sites:publish']);
+    for (const name of NAMES) assert.match((await call(old, name, { to: 'x@x.example', subject: 'x', body: 'x' })).error, /connect it again/);
+    assert.equal(mail.sent.length, before);
+    assert.ok(TEAM_SENDERS.every(a.isSharedAddress));
+  });
+
+  await test('mcp: send a preview link, once, with the signature', async () => {
+    const link = 'https://keystoneweb.ca/preview/mike-the-mechanic/x7k2m9pq';
+    const email = { to: 'Mike <mike@garage.example>', subject: 'Your new website', body: `Hi Mike,\n\nHere it is: ${link}` };
+    const before = mail.sent.length;
+    const sent = await call(adaMcp, 'send_email', email);
+    assert.deepEqual([sent.failed, sent.sent, sent.from], [false, true, 'Ada Park <ada@keystoneweb.ca>']);
+    const out = mail.sent[before];
+    assert.equal(out.from, 'Ada Park <ada@keystoneweb.ca>');
+    assert.ok(out.html.includes(`<a href="${link}"`) && out.html.includes(buildSignatureHtml({ senderName: 'Ada Park', fromEmail: 'ada@keystoneweb.ca' })));
+    assert.equal(row(sent.thread_id).mailbox_user_id, ADA);
+
+    const again = await call(adaMcp, 'send_email', email);
+    assert.deepEqual([again.sent, Boolean(again.note), again.thread_id], [true, true, sent.thread_id]);
+    assert.equal(mail.sent.length, before + 1, 'a retry sends nothing');
+
+    // Unanswered, so it is in Sent and not the inbox. A follow-up stays in the conversation.
+    assert.equal((await call(adaMcp, 'list_emails', { folder: 'sent', search: 'garage.example' })).emails[0].thread_id, sent.thread_id);
+    assert.equal((await call(adaMcp, 'list_emails', { search: 'garage.example' })).emails.length, 0);
+    const nudge = await call(adaMcp, 'send_email', { thread_id: sent.thread_id, body: 'Did you get a chance to look?' });
+    assert.deepEqual([nudge.thread_id, nudge.to, nudge.subject], [sent.thread_id, 'Mike <mike@garage.example>', 'Re: Your new website']);
+    assert.equal(mail.sent[before + 1].headers?.['In-Reply-To'], row(sent.thread_id).message_id_header);
+  });
+
+  await test('mcp: read answers, reply, and tidy up', async () => {
+    const thread = (await call(adaMcp, 'list_emails', { folder: 'sent', search: 'garage.example' })).emails[0].thread_id;
+    await receive({ from: 'Mike <mike@garage.example>', to: ['ada@keystoneweb.ca'], subject: 'Re: Your new website', text: 'Love it! How much?', headers: { 'In-Reply-To': row(thread).message_id_header } });
+    const unread = await call(adaMcp, 'list_emails', { unread_only: true, search: 'garage.example' });
+    assert.deepEqual(unread.emails.map((e: Row) => [e.thread_id, e.unread, e.messages]), [[thread, true, 3]]);
+    const read = await call(adaMcp, 'read_email', { thread_id: thread });
+    assert.deepEqual(read.messages.map((m: Row) => m.direction), ['sent', 'sent', 'received']);
+    assert.equal(read.messages[2].body, 'Love it! How much?');
+    assert.equal(row(thread).is_read, false, 'reading over MCP leaves it unread for the person');
+    assert.equal((await call(benMcp, 'read_email', { thread_id: thread })).failed, true, "another admin can't read it");
+    assert.equal((await call(benMcp, 'send_email', { thread_id: thread, body: 'hi' })).failed, true);
+
+    const answer = await call(adaMcp, 'send_email', { thread_id: thread, body: 'It is $50 a month.' });
+    assert.equal(answer.to, 'Mike <mike@garage.example>');
+    await call(adaMcp, 'update_email', { thread_id: thread, read: false });
+    assert.equal(row(thread).is_read, false);
+    await call(adaMcp, 'update_email', { thread_id: thread, read: true, folder: 'archive' });
+    assert.equal((await call(adaMcp, 'list_emails', { search: 'garage.example' })).emails.length, 0);
+    assert.equal((await call(adaMcp, 'list_emails', { folder: 'archive', search: 'garage.example' })).emails.length, 1);
+  });
+
+  await test('mcp: a shared sender keeps the answer in the same conversation', async () => {
+    const sent = await call(adaMcp, 'send_email', { from: 'sales', to: 'pam@shop.example', subject: 'Hello', body: 'Hi Pam' });
+    assert.equal(sent.from, 'Ada Park <sales@keystoneweb.ca>');
+    assert.equal(row(sent.thread_id).mailbox_user_id, null);
+    await receive({ from: 'pam@shop.example', to: ['sales@keystoneweb.ca'], subject: 'Re: Hello', text: 'Hi!', headers: { 'In-Reply-To': row(sent.thread_id).message_id_header } });
+    assert.equal(row(sent.thread_id).message_count, 2);
+    assert.equal((await call(benMcp, 'send_email', { thread_id: sent.thread_id, body: 'Ben here' })).from, 'Ben Cole <sales@keystoneweb.ca>');
+  });
+
+  await test('mcp: bad requests send nothing', async () => {
+    const before = mail.sent.length;
+    const ok = { to: 'x@x.example', subject: 'S', body: 'B' };
+    for (const [args, why] of [
+      [{ ...ok, from: 'ben@keystoneweb.ca' }, /can't send from/], [{ ...ok, from: 'me@gmail.com' }, /can't send from/], [{ ...ok, from: 'noreply' }, /can't send from/],
+      [{ ...ok, to: 'nope' }, /Not a valid/], [{ ...ok, to: '' }, /who it goes to/], [{ ...ok, subject: ' ' }, /subject/], [{ ...ok, body: ' ' }, /message/],
+      [{ body: 'B', thread_id: randomUUID() }, /not found/],
+    ] as const) assert.match((await call(adaMcp, 'send_email', args)).error, why);
+    assert.equal(mail.sent.length, before);
   });
 
   await Promise.all([supa.close(), mail.close()]);

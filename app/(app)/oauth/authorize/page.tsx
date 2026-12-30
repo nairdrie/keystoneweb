@@ -45,7 +45,10 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   const query = params.toString();
   if (!user) redirect(`/signin?returnTo=${encodeURIComponent(`/oauth/authorize?${query}`)}`);
 
-  const ticket = await signConsentTicket(user.id, query);
+  const [ticket, { data: profile }] = await Promise.all([
+    signConsentTicket(user.id, query),
+    createAdminClient().from('users').select('is_admin').eq('id', user.id).maybeSingle(),
+  ]);
   const appName = request.client.client_name || 'An AI app';
   const redirectHost = (() => { try { return new URL(request.redirectUri).host; } catch { return request.redirectUri; } })();
 
@@ -75,6 +78,15 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
             <span className="block text-slate-500">Let it make changes live on your published sites. Leave off to review drafts yourself first.</span>
           </span>
         </label>
+        {profile?.is_admin && (
+          <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-700">
+            <input type="checkbox" name="allow_mail" value="1" defaultChecked={request.scopes.includes('ops:mail')} className="mt-0.5" />
+            <span>
+              <span className="font-medium">Also allow Keystone email</span>
+              <span className="block text-slate-500">Let it send email as you from @keystoneweb.ca, and read your ops mail and the team inbox. Only admins see this.</span>
+            </span>
+          </label>
+        )}
         <div className="flex gap-3">
           <button name="decision" value="deny" className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
           <button name="decision" value="allow" className="flex-1 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500">Allow</button>
